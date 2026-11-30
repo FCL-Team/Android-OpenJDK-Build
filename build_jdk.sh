@@ -31,7 +31,10 @@ AUTOCONF_EXTRA_ARGS+="OBJCOPY=$OBJCOPY \
 
 export BOOT_JDK=$PWD/jdk-20
 export CFLAGS+=" -DANDROID"
-export LDFLAGS+=" -L$PWD/dummy_libs" 
+# lld 15+ rejects version scripts that name symbols not present in the final
+# image (JDK 21 lists function-local vtables in the libjvm mapfile), while the
+# GNU ld that older NDKs emulate only warns about them.
+export LDFLAGS+=" -L$PWD/dummy_libs -Wl,--undefined-version"
 
 # Create dummy libraries so we won't have to remove them in OpenJDK makefiles
 mkdir -p dummy_libs
