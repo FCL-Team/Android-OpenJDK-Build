@@ -27,7 +27,8 @@ cp -rv jre_override/lib/* jreout/lib/ || true
 
 cd jreout
 
-# Strip in place all .so files thanks to the ndk
-find ./ -name '*.so' -execdir $NDK/toolchains/llvm/prebuilt/linux-x86_64/${NDK_PREBUILT_ARCH}-linux-android/bin/strip {} \;
+# Strip in place all .so files thanks to the ndk. NDK r27b no longer ships the
+# per-target bin/ directories, so use the common llvm-strip.
+find ./ -name '*.so' -execdir $NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip {} \;
 
 tar cJf ../jre21-${TARGET_SHORT}-`date +%Y%m%d`-${JDK_DEBUG_LEVEL}.tar.xz .
