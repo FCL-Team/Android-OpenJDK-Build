@@ -30,7 +30,10 @@ AUTOCONF_EXTRA_ARGS+="OBJCOPY=$OBJCOPY \
   "
 
 export BOOT_JDK=$PWD/jdk-20
-export CFLAGS+=" -DANDROID"
+# clang 15+ reports implicit function declarations as errors. bionic only
+# declares posix_spawn() from API 28, which JDK 21's ProcessImpl_md.c still
+# probes, so the declaration must stay a warning for the API 21 target.
+export CFLAGS+=" -DANDROID -Wno-int-conversion -Wno-error=implicit-function-declaration"
 # lld 15+ rejects version scripts that name symbols not present in the final
 # image (JDK 21 lists function-local vtables in the libjvm mapfile), while the
 # GNU ld that older NDKs emulate only warns about them.
