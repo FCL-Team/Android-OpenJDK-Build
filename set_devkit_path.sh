@@ -1,4 +1,4 @@
-export NDK_VERSION=r21
+export NDK_VERSION=r27b
 
 if [[ -z "$BUILD_FREETYPE_VERSION" ]]
 then
@@ -25,18 +25,21 @@ fi
 export JVM_PLATFORM=linux
 # Set NDK
 export API=21
-# Always use the NDK this repository downloads (r21). The build does not
-# work with any other NDK (see README), and CI runner images preinstall
-# their own NDK and export ANDROID_NDK_ROOT, which would silently hijack
-# the toolchain here.
-export NDK=$PWD/android-ndk-$NDK_VERSION
+# Use the NDK this repository downloads. CI runner images preinstall their own
+# NDK and export ANDROID_NDK_ROOT, which would silently hijack the toolchain
+# here, so an already extracted NDK is only reused when FCL_NDK_DIR is set.
+if [[ -n "$FCL_NDK_DIR" ]]; then
+  export NDK=$FCL_NDK_DIR
+else
+  export NDK=$PWD/android-ndk-$NDK_VERSION
+fi
 export ANDROID_NDK_ROOT=$NDK
 export TOOLCHAIN=$NDK/toolchains/llvm/prebuilt/linux-x86_64
 
 export ANDROID_INCLUDE=$TOOLCHAIN/sysroot/usr/include
 
 export CPPFLAGS="-I$ANDROID_INCLUDE -I$ANDROID_INCLUDE/$TARGET"
-export LDFLAGS="-L$NDK/platforms/android-$API/arch-$TARGET_SHORT/usr/lib"
+export LDFLAGS="-L$NDK/platforms/android-$API/arch-$TARGET_SHORT/usr/lib -lstdc++ -lc++abi"
 
 export thecc=$TOOLCHAIN/bin/${TARGET}${API}-clang
 export thecxx=$TOOLCHAIN/bin/${TARGET}${API}-clang++
