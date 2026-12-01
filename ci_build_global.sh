@@ -11,7 +11,9 @@ sudo chmod 777 android-wrapped-clang++
 sudo apt update
 sudo apt -y install autoconf python3 python-is-python3 unzip zip systemtap-sdt-dev libxtst-dev libasound2-dev libelf-dev libfontconfig1-dev libx11-dev libxext-dev libxrandr-dev libxrender-dev libxtst-dev libxt-dev g++ pkg-config
 
-wget -nc -nv -O android-ndk-$NDK_VERSION-linux-x86_64.zip "https://dl.google.com/android/repository/android-ndk-$NDK_VERSION-linux-x86_64.zip"
+if [[ -z "$FCL_NDK_DIR" ]]; then
+  wget -nc -nv -O android-ndk-$NDK_VERSION-linux.zip "https://dl.google.com/android/repository/android-ndk-$NDK_VERSION-linux.zip"
+fi
 
 sudo chmod 777 extract_ndk.sh
 sudo chmod 777 get_boot_jdk.sh
@@ -22,7 +24,9 @@ sudo chmod 777 build_jdk.sh
 sudo chmod 777 remove_jdk_debug_info.sh
 sudo chmod 777 tar_jdk.sh
 
-./extract_ndk.sh
+if [[ -z "$FCL_NDK_DIR" ]]; then
+  ./extract_ndk.sh
+fi
 ./get_boot_jdk.sh
 ./get_libs.sh
 ./build_libs.sh

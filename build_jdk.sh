@@ -30,8 +30,14 @@ AUTOCONF_EXTRA_ARGS+="OBJCOPY=$OBJCOPY \
   "
 
 export BOOT_JDK=$PWD/jdk-20
-export CFLAGS+=" -DANDROID"
-export LDFLAGS+=" -L$PWD/dummy_libs" 
+# clang 15+ reports implicit function declarations as errors. bionic only
+# declares posix_spawn() from API 28, which JDK 21's ProcessImpl_md.c still
+# probes, so the declaration must stay a warning for the API 21 target.
+export CFLAGS+=" -DANDROID -Wno-int-conversion -Wno-error=implicit-function-declaration"
+# lld 15+ rejects version scripts that name symbols not present in the final
+# image (JDK 21 lists function-local vtables in the libjvm mapfile), while the
+# GNU ld that older NDKs emulate only warns about them.
+export LDFLAGS+=" -L$PWD/dummy_libs -Wl,--undefined-version"
 
 # Create dummy libraries so we won't have to remove them in OpenJDK makefiles
 mkdir -p dummy_libs
@@ -59,6 +65,10 @@ git apply --whitespace=fix ../patches/jdk21u_c23_uabs.diff
 git apply --whitespace=fix ../patches/jdk21u_no_static_gcc.diff
 # clang 9 miscompiles InitializeNode::coalesce_subword_stores at -O3
 git apply --whitespace=fix ../patches/jdk21u_memnode_o1.diff
+# GitHub runner 的 date 来自 uutils coreutils，--version 输出不含 GNU/BusyBox，
+# 21.0.1 的检测会误判为 BSD date 并走 -j 分支，导致 SOURCE_DATE_ISO_8601 为空、
+# jmod --date 拿到空值。21.0.8 上游已支持 uutils，这里单独 backport。
+patch -p1 --fuzz=6 --no-backup-if-mismatch < ../patches/jdk21u_uutils_date.diff
 
 bash ./configure \
     --with-boot-jdk=$BOOT_JDK \
