@@ -60,9 +60,9 @@ cd openjdk
 git reset --hard && git clean -df src/ > /dev/null
 patch -p1 --fuzz=6 --no-backup-if-mismatch < ../patches/jdk21u_android.diff
 # 21.0.2 起 UnixNativeDispatcher.c 引入 statx，bionic 上要跳过 libc 类型定义并补 getgr*_r
-git apply --whitespace=fix ../patches/jdk21u_android_21.0.12.diff
+patch -p1 --fuzz=6 --no-backup-if-mismatch < ../patches/jdk21u_android_21.0.12.diff
 # glibc >= 2.42 exposes the C23 uabs(int), clashing with hotspot's static one
-git apply --whitespace=fix ../patches/jdk21u_c23_uabs.diff
+patch -p1 --fuzz=6 --no-backup-if-mismatch < ../patches/jdk21u_c23_uabs.diff
 # GitHub runner 的 date 来自 uutils coreutils，--version 输出不含 GNU/BusyBox，
 # 21.0.1 的检测会误判为 BSD date 并走 -j 分支，导致 SOURCE_DATE_ISO_8601 为空、
 # jmod --date 拿到空值。21.0.8 上游已支持 uutils，这里单独 backport。
