@@ -58,6 +58,19 @@ cd openjdk
 # against, and git apply rejects whole files over minor context offsets
 # while patch --fuzz absorbs them.
 git reset --hard && git clean -df src/ > /dev/null
+
+# 21.0.5 把这套 OopMapCache 从「只在 STW 阶段被 GC 使用」改成任意线程并发读写，
+# 是 21.0.4 → 21.0.5 里唯一动到元数据结构并发协议的一组。按 21.0.5 内的合入顺序
+# 重放，用于把该区间的回归拆成独立对照。
+#
+# 8331771（A2）只是删除 ZGC 里为 OopMapCacheAlloc_lock 加的 ordering workaround，
+# 与并发协议本身无关，跳过不影响编译，故未纳入。
+patch -p1 --fuzz=6 --no-backup-if-mismatch < ../patches/upstream/A1-8331714.patch
+patch -p1 --fuzz=6 --no-backup-if-mismatch < ../patches/upstream/A4-8331573.patch
+patch -p1 --fuzz=6 --no-backup-if-mismatch < ../patches/upstream/A3-8317240.patch
+patch -p1 --fuzz=6 --no-backup-if-mismatch < ../patches/upstream/A5-8331572.patch
+patch -p1 --fuzz=6 --no-backup-if-mismatch < ../patches/upstream/A6-8335007.patch
+
 patch -p1 --fuzz=6 --no-backup-if-mismatch < ../patches/jdk21u_android.diff
 # 21.0.2 起 UnixNativeDispatcher.c 引入 statx，bionic 上要跳过 libc 类型定义并补 getgr*_r
 patch -p1 --fuzz=6 --no-backup-if-mismatch < ../patches/jdk21u_android_21.0.12.diff

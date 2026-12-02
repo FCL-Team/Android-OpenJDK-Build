@@ -1,0 +1,399 @@
+From ed77abd487b53c845b6242174a2928174f121143 Mon Sep 17 00:00:00 2001
+From: Aleksey Shipilev <shade@openjdk.org>
+Date: Tue, 20 Aug 2024 12:52:40 +0000
+Subject: [PATCH] 8331572: Allow using OopMapCache outside of STW GC phases
+ 8334594: Generational ZGC: Deadlock after OopMap rewrites in 8331572
+
+Reviewed-by: phh
+Backport-of: d999b81e7110751be402012e1ed41b3256f5895e
+---
+ .../share/gc/shared/gcVMOperations.cpp        |  6 +-
+ .../gc/shenandoah/shenandoahVMOperations.cpp  |  4 +-
+ src/hotspot/share/gc/x/xDriver.cpp            |  5 ++
+ src/hotspot/share/gc/z/zGeneration.cpp        |  5 ++
+ src/hotspot/share/interpreter/oopMapCache.cpp | 78 ++++++++++++-------
+ src/hotspot/share/interpreter/oopMapCache.hpp | 10 ++-
+ src/hotspot/share/oops/method.cpp             | 13 ++--
+ src/hotspot/share/oops/method.hpp             |  4 +-
+ src/hotspot/share/runtime/frame.cpp           |  2 +-
+ src/hotspot/share/runtime/safepoint.cpp       |  8 ++
+ src/hotspot/share/runtime/safepoint.hpp       |  1 +
+ src/hotspot/share/runtime/serviceThread.cpp   |  9 ++-
+ 12 files changed, 103 insertions(+), 42 deletions(-)
+
+diff --git a/src/hotspot/share/gc/shared/gcVMOperations.cpp b/src/hotspot/share/gc/shared/gcVMOperations.cpp
+index 80358f38e2d..4a87e1432e1 100644
+--- a/src/hotspot/share/gc/shared/gcVMOperations.cpp
++++ b/src/hotspot/share/gc/shared/gcVMOperations.cpp
+@@ -130,9 +130,9 @@ bool VM_GC_Operation::doit_prologue() {
+ 
+ 
+ void VM_GC_Operation::doit_epilogue() {
+-  // Clean up old interpreter OopMap entries that were replaced
+-  // during the GC thread root traversal.
+-  OopMapCache::cleanup_old_entries();
++  // GC thread root traversal likely used OopMapCache a lot, which
++  // might have created lots of old entries. Trigger the cleanup now.
++  OopMapCache::try_trigger_cleanup();
+   if (Universe::has_reference_pending_list()) {
+     Heap_lock->notify_all();
+   }
+diff --git a/src/hotspot/share/gc/shenandoah/shenandoahVMOperations.cpp b/src/hotspot/share/gc/shenandoah/shenandoahVMOperations.cpp
+index eeeb1dcad19..9d2782502fe 100644
+--- a/src/hotspot/share/gc/shenandoah/shenandoahVMOperations.cpp
++++ b/src/hotspot/share/gc/shenandoah/shenandoahVMOperations.cpp
+@@ -42,6 +42,9 @@ bool VM_ShenandoahOperation::doit_prologue() {
+ 
+ void VM_ShenandoahOperation::doit_epilogue() {
+   assert(!ShenandoahHeap::heap()->has_gc_state_changed(), "GC State was not synchronized to java threads.");
++  // GC thread root traversal likely used OopMapCache a lot, which
++  // might have created lots of old entries. Trigger the cleanup now.
++  OopMapCache::try_trigger_cleanup();
+ }
+ 
+ bool VM_ShenandoahReferenceOperation::doit_prologue() {
+@@ -52,7 +55,6 @@ bool VM_ShenandoahReferenceOperation::doit_prologue() {
+ 
+ void VM_ShenandoahReferenceOperation::doit_epilogue() {
+   VM_ShenandoahOperation::doit_epilogue();
+-  OopMapCache::cleanup_old_entries();
+   if (Universe::has_reference_pending_list()) {
+     Heap_lock->notify_all();
+   }
+diff --git a/src/hotspot/share/gc/x/xDriver.cpp b/src/hotspot/share/gc/x/xDriver.cpp
+index b78e155d3a7..3e6fd03134e 100644
+--- a/src/hotspot/share/gc/x/xDriver.cpp
++++ b/src/hotspot/share/gc/x/xDriver.cpp
+@@ -35,6 +35,7 @@
+ #include "gc/x/xServiceability.hpp"
+ #include "gc/x/xStat.hpp"
+ #include "gc/x/xVerify.hpp"
++#include "interpreter/oopMapCache.hpp"
+ #include "logging/log.hpp"
+ #include "memory/universe.hpp"
+ #include "runtime/threads.hpp"
+@@ -130,6 +131,10 @@ class VM_XOperation : public VM_Operation {
+ 
+   virtual void doit_epilogue() {
+     Heap_lock->unlock();
++
++    // GC thread root traversal likely used OopMapCache a lot, which
++    // might have created lots of old entries. Trigger the cleanup now.
++    OopMapCache::try_trigger_cleanup();
+   }
+ 
+   bool gc_locked() const {
+diff --git a/src/hotspot/share/gc/z/zGeneration.cpp b/src/hotspot/share/gc/z/zGeneration.cpp
+index 3db9f8772d6..a8114bce71a 100644
+--- a/src/hotspot/share/gc/z/zGeneration.cpp
++++ b/src/hotspot/share/gc/z/zGeneration.cpp
+@@ -52,6 +52,7 @@
+ #include "gc/z/zUncoloredRoot.inline.hpp"
+ #include "gc/z/zVerify.hpp"
+ #include "gc/z/zWorkers.hpp"
++#include "interpreter/oopMapCache.hpp"
+ #include "logging/log.hpp"
+ #include "memory/universe.hpp"
+ #include "prims/jvmtiTagMap.hpp"
+@@ -452,6 +453,10 @@ class VM_ZOperation : public VM_Operation {
+ 
+   virtual void doit_epilogue() {
+     Heap_lock->unlock();
++
++    // GC thread root traversal likely used OopMapCache a lot, which
++    // might have created lots of old entries. Trigger the cleanup now.
++    OopMapCache::try_trigger_cleanup();
+   }
+ 
+   bool success() const {
+diff --git a/src/hotspot/share/interpreter/oopMapCache.cpp b/src/hotspot/share/interpreter/oopMapCache.cpp
+index 6ff78eb3462..4c6f9bac59b 100644
+--- a/src/hotspot/share/interpreter/oopMapCache.cpp
++++ b/src/hotspot/share/interpreter/oopMapCache.cpp
+@@ -33,6 +33,7 @@
+ #include "runtime/handles.inline.hpp"
+ #include "runtime/safepoint.hpp"
+ #include "runtime/signature.hpp"
++#include "utilities/globalCounter.inline.hpp"
+ 
+ class OopMapCacheEntry: private InterpreterOopMap {
+   friend class InterpreterOopMap;
+@@ -490,15 +491,11 @@ void OopMapCache::flush_obsolete_entries() {
+   }
+ }
+ 
+-// Called by GC for thread root scan during a safepoint only.  The other interpreted frame oopmaps
+-// are generated locally and not cached.
++// Lookup or compute/cache the entry.
+ void OopMapCache::lookup(const methodHandle& method,
+                          int bci,
+                          InterpreterOopMap* entry_for) {
+-  assert(SafepointSynchronize::is_at_safepoint(), "called by GC in a safepoint");
+   int probe = hash_value_for(method, bci);
+-  int i;
+-  OopMapCacheEntry* entry = nullptr;
+ 
+   if (log_is_enabled(Debug, interpreter, oopmap)) {
+     static int count = 0;
+@@ -508,14 +505,18 @@ void OopMapCache::lookup(const methodHandle& method,
+            method()->name_and_sig_as_C_string(), probe);
+   }
+ 
+-  // Search hashtable for match
+-  for(i = 0; i < _probe_depth; i++) {
+-    entry = entry_at(probe + i);
+-    if (entry != nullptr && !entry->is_empty() && entry->match(method, bci)) {
+-      entry_for->resource_copy(entry);
+-      assert(!entry_for->is_empty(), "A non-empty oop map should be returned");
+-      log_debug(interpreter, oopmap)("- found at hash %d", probe + i);
+-      return;
++  // Search hashtable for match.
++  // Need a critical section to avoid race against concurrent reclamation.
++  {
++    GlobalCounter::CriticalSection cs(Thread::current());
++    for (int i = 0; i < _probe_depth; i++) {
++      OopMapCacheEntry *entry = entry_at(probe + i);
++      if (entry != nullptr && !entry->is_empty() && entry->match(method, bci)) {
++        entry_for->resource_copy(entry);
++        assert(!entry_for->is_empty(), "A non-empty oop map should be returned");
++        log_debug(interpreter, oopmap)("- found at hash %d", probe + i);
++        return;
++      }
+     }
+   }
+ 
+@@ -537,8 +538,8 @@ void OopMapCache::lookup(const methodHandle& method,
+   }
+ 
+   // First search for an empty slot
+-  for(i = 0; i < _probe_depth; i++) {
+-    entry = entry_at(probe + i);
++  for (int i = 0; i < _probe_depth; i++) {
++    OopMapCacheEntry* entry = entry_at(probe + i);
+     if (entry == nullptr) {
+       if (put_at(probe + i, tmp, nullptr)) {
+         assert(!entry_for->is_empty(), "A non-empty oop map should be returned");
+@@ -553,6 +554,10 @@ void OopMapCache::lookup(const methodHandle& method,
+   // where the first entry in the collision array is replaced with the new one.
+   OopMapCacheEntry* old = entry_at(probe + 0);
+   if (put_at(probe + 0, tmp, old)) {
++    // Cannot deallocate old entry on the spot: it can still be used by readers
++    // that got a reference to it before we were able to replace it in the map.
++    // Instead of synchronizing on GlobalCounter here and incurring heavy thread
++    // walk, we do this clean up out of band.
+     enqueue_for_cleanup(old);
+   } else {
+     OopMapCacheEntry::deallocate(tmp);
+@@ -563,13 +568,14 @@ void OopMapCache::lookup(const methodHandle& method,
+ }
+ 
+ void OopMapCache::enqueue_for_cleanup(OopMapCacheEntry* entry) {
+-  bool success = false;
+-  OopMapCacheEntry* head;
+-  do {
+-    head = _old_entries;
++  while (true) {
++    OopMapCacheEntry* head = Atomic::load(&_old_entries);
+     entry->_next = head;
+-    success = Atomic::cmpxchg(&_old_entries, head, entry) == head;
+-  } while (!success);
++    if (Atomic::cmpxchg(&_old_entries, head, entry) == head) {
++      // Enqueued successfully.
++      break;
++    }
++  }
+ 
+   if (log_is_enabled(Debug, interpreter, oopmap)) {
+     ResourceMark rm;
+@@ -578,11 +584,31 @@ void OopMapCache::enqueue_for_cleanup(OopMapCacheEntry* entry) {
+   }
+ }
+ 
+-// This is called after GC threads are done and nothing is accessing the old_entries
+-// list, so no synchronization needed.
+-void OopMapCache::cleanup_old_entries() {
+-  OopMapCacheEntry* entry = _old_entries;
+-  _old_entries = nullptr;
++bool OopMapCache::has_cleanup_work() {
++  return Atomic::load(&_old_entries) != nullptr;
++}
++
++void OopMapCache::try_trigger_cleanup() {
++  // See we can take the lock for the notification without blocking.
++  // This allows triggering the cleanup from GC paths, that can hold
++  // the service lock for e.g. oop iteration in service thread.
++  if (has_cleanup_work() && Service_lock->try_lock_without_rank_check()) {
++    Service_lock->notify_all();
++    Service_lock->unlock();
++  }
++}
++
++void OopMapCache::cleanup() {
++  OopMapCacheEntry* entry = Atomic::xchg(&_old_entries, (OopMapCacheEntry*)nullptr);
++  if (entry == nullptr) {
++    // No work.
++    return;
++  }
++
++  // About to delete the entries than might still be accessed by other threads
++  // on lookup path. Need to sync up with them before proceeding.
++  GlobalCounter::write_synchronize();
++
+   while (entry != nullptr) {
+     if (log_is_enabled(Debug, interpreter, oopmap)) {
+       ResourceMark rm;
+diff --git a/src/hotspot/share/interpreter/oopMapCache.hpp b/src/hotspot/share/interpreter/oopMapCache.hpp
+index 06552fd6b36..e72fcaafc30 100644
+--- a/src/hotspot/share/interpreter/oopMapCache.hpp
++++ b/src/hotspot/share/interpreter/oopMapCache.hpp
+@@ -175,7 +175,15 @@ class OopMapCache : public CHeapObj<mtClass> {
+ 
+   // Compute an oop map without updating the cache or grabbing any locks (for debugging)
+   static void compute_one_oop_map(const methodHandle& method, int bci, InterpreterOopMap* entry);
+-  static void cleanup_old_entries();
++
++  // Check if we need to clean up old entries
++  static bool has_cleanup_work();
++
++  // Request cleanup if work is needed and notification is currently possible
++  static void try_trigger_cleanup();
++
++  // Clean up the old entries
++  static void cleanup();
+ };
+ 
+ #endif // SHARE_INTERPRETER_OOPMAPCACHE_HPP
+diff --git a/src/hotspot/share/oops/method.cpp b/src/hotspot/share/oops/method.cpp
+index 2ae8b9d3bae..4423cbde830 100644
+--- a/src/hotspot/share/oops/method.cpp
++++ b/src/hotspot/share/oops/method.cpp
+@@ -308,16 +308,13 @@ int Method::fast_exception_handler_bci_for(const methodHandle& mh, Klass* ex_kla
+ 
+ void Method::mask_for(int bci, InterpreterOopMap* mask) {
+   methodHandle h_this(Thread::current(), this);
+-  // Only GC uses the OopMapCache during thread stack root scanning
+-  // any other uses generate an oopmap but do not save it in the cache.
+-  if (Universe::heap()->is_stw_gc_active()) {
+-    method_holder()->mask_for(h_this, bci, mask);
+-  } else {
+-    OopMapCache::compute_one_oop_map(h_this, bci, mask);
+-  }
+-  return;
++  mask_for(h_this, bci, mask);
+ }
+ 
++void Method::mask_for(const methodHandle& this_mh, int bci, InterpreterOopMap* mask) {
++  assert(this_mh() == this, "Sanity");
++  method_holder()->mask_for(this_mh, bci, mask);
++}
+ 
+ int Method::bci_from(address bcp) const {
+   if (is_native() && bcp == 0) {
+diff --git a/src/hotspot/share/oops/method.hpp b/src/hotspot/share/oops/method.hpp
+index eb189d4daed..af5b9b1a443 100644
+--- a/src/hotspot/share/oops/method.hpp
++++ b/src/hotspot/share/oops/method.hpp
+@@ -495,8 +495,10 @@ class Method : public Metadata {
+   address signature_handler() const              { return *(signature_handler_addr()); }
+   void set_signature_handler(address handler);
+ 
+-  // Interpreter oopmap support
++  // Interpreter oopmap support.
++  // If handle is already available, call with it for better performance.
+   void mask_for(int bci, InterpreterOopMap* mask);
++  void mask_for(const methodHandle& this_mh, int bci, InterpreterOopMap* mask);
+ 
+   // operations on invocation counter
+   void print_invocation_count();
+diff --git a/src/hotspot/share/runtime/frame.cpp b/src/hotspot/share/runtime/frame.cpp
+index edb56ec3dda..afba2ae5612 100644
+--- a/src/hotspot/share/runtime/frame.cpp
++++ b/src/hotspot/share/runtime/frame.cpp
+@@ -955,7 +955,7 @@ void frame::oops_interpreted_do(OopClosure* f, const RegisterMap* map, bool quer
+   ResourceMark rm(thread);
+   InterpreterOopMap mask;
+   if (query_oop_map_cache) {
+-    m->mask_for(bci, &mask);
++    m->mask_for(m, bci, &mask);
+   } else {
+     OopMapCache::compute_one_oop_map(m, bci, &mask);
+   }
+diff --git a/src/hotspot/share/runtime/safepoint.cpp b/src/hotspot/share/runtime/safepoint.cpp
+index 1d0997914c5..6cffd1d18af 100644
+--- a/src/hotspot/share/runtime/safepoint.cpp
++++ b/src/hotspot/share/runtime/safepoint.cpp
+@@ -39,6 +39,7 @@
+ #include "gc/shared/workerThread.hpp"
+ #include "gc/shared/workerUtils.hpp"
+ #include "interpreter/interpreter.hpp"
++#include "interpreter/oopMapCache.hpp"
+ #include "jfr/jfrEvents.hpp"
+ #include "logging/log.hpp"
+ #include "logging/logStream.hpp"
+@@ -610,6 +611,13 @@ class ParallelCleanupTask : public WorkerTask {
+       OopStorage::trigger_cleanup_if_needed();
+     }
+ 
++    if (_subtasks.try_claim_task(SafepointSynchronize::SAFEPOINT_CLEANUP_REQUEST_OOPMAPCACHE_CLEANUP)) {
++      if (OopMapCache::has_cleanup_work()) {
++        Tracer t("triggering oopmap cache cleanup");
++        OopMapCache::try_trigger_cleanup();
++      }
++    }
++
+     _subtasks.all_tasks_claimed();
+   }
+ };
+diff --git a/src/hotspot/share/runtime/safepoint.hpp b/src/hotspot/share/runtime/safepoint.hpp
+index 1f78a1b8e5a..df99a63e3b5 100644
+--- a/src/hotspot/share/runtime/safepoint.hpp
++++ b/src/hotspot/share/runtime/safepoint.hpp
+@@ -75,6 +75,7 @@ class SafepointSynchronize : AllStatic {
+     SAFEPOINT_CLEANUP_SYMBOL_TABLE_REHASH,
+     SAFEPOINT_CLEANUP_STRING_TABLE_REHASH,
+     SAFEPOINT_CLEANUP_REQUEST_OOPSTORAGE_CLEANUP,
++    SAFEPOINT_CLEANUP_REQUEST_OOPMAPCACHE_CLEANUP,
+     // Leave this one last.
+     SAFEPOINT_CLEANUP_NUM_TASKS
+   };
+diff --git a/src/hotspot/share/runtime/serviceThread.cpp b/src/hotspot/share/runtime/serviceThread.cpp
+index ddc755a81f9..46f953ca52e 100644
+--- a/src/hotspot/share/runtime/serviceThread.cpp
++++ b/src/hotspot/share/runtime/serviceThread.cpp
+@@ -33,6 +33,7 @@
+ #include "gc/shared/oopStorage.hpp"
+ #include "gc/shared/oopStorageSet.hpp"
+ #include "memory/universe.hpp"
++#include "interpreter/oopMapCache.hpp"
+ #include "oops/oopHandle.inline.hpp"
+ #include "runtime/handles.inline.hpp"
+ #include "runtime/interfaceSupport.inline.hpp"
+@@ -95,6 +96,7 @@ void ServiceThread::service_thread_entry(JavaThread* jt, TRAPS) {
+     bool oop_handles_to_release = false;
+     bool cldg_cleanup_work = false;
+     bool jvmti_tagmap_work = false;
++    bool oopmap_cache_work = false;
+     {
+       // Need state transition ThreadBlockInVM so that this thread
+       // will be handled by safepoint correctly when this thread is
+@@ -124,7 +126,8 @@ void ServiceThread::service_thread_entry(JavaThread* jt, TRAPS) {
+               (oopstorage_work = OopStorage::has_cleanup_work_and_reset()) |
+               (oop_handles_to_release = JavaThread::has_oop_handles_to_release()) |
+               (cldg_cleanup_work = ClassLoaderDataGraph::should_clean_metaspaces_and_reset()) |
+-              (jvmti_tagmap_work = JvmtiTagMap::has_object_free_events_and_reset())
++              (jvmti_tagmap_work = JvmtiTagMap::has_object_free_events_and_reset()) |
++              (oopmap_cache_work = OopMapCache::has_cleanup_work())
+              ) == 0) {
+         // Wait until notified that there is some work to do.
+         ml.wait();
+@@ -195,6 +198,10 @@ void ServiceThread::service_thread_entry(JavaThread* jt, TRAPS) {
+     if (jvmti_tagmap_work) {
+       JvmtiTagMap::flush_all_object_free_events();
+     }
++
++    if (oopmap_cache_work) {
++      OopMapCache::cleanup();
++    }
+   }
+ }
+ 

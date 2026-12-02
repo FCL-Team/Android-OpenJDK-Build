@@ -1,0 +1,74 @@
+From fb7713d3dd7c4181088b4201994cad836ba774a7 Mon Sep 17 00:00:00 2001
+From: Aleksey Shipilev <shade@openjdk.org>
+Date: Wed, 29 May 2024 11:44:12 +0000
+Subject: [PATCH] 8331714: Make OopMapCache installation lock-free
+
+Backport-of: a2584a8341b2dc9c102abd373a890b2108d3f57e
+---
+ src/hotspot/share/oops/instanceKlass.cpp  | 17 +++++++++--------
+ src/hotspot/share/runtime/mutexLocker.cpp |  2 --
+ src/hotspot/share/runtime/mutexLocker.hpp |  1 -
+ 3 files changed, 9 insertions(+), 11 deletions(-)
+
+diff --git a/src/hotspot/share/oops/instanceKlass.cpp b/src/hotspot/share/oops/instanceKlass.cpp
+index 6f0d521b9d4..96bcb3a2c6f 100644
+--- a/src/hotspot/share/oops/instanceKlass.cpp
++++ b/src/hotspot/share/oops/instanceKlass.cpp
+@@ -1618,16 +1618,17 @@ void InstanceKlass::call_class_initializer(TRAPS) {
+ 
+ void InstanceKlass::mask_for(const methodHandle& method, int bci,
+   InterpreterOopMap* entry_for) {
+-  // Lazily create the _oop_map_cache at first request
+-  // Lock-free access requires load_acquire.
++  // Lazily create the _oop_map_cache at first request.
++  // Load_acquire is needed to safely get instance published with CAS by another thread.
+   OopMapCache* oop_map_cache = Atomic::load_acquire(&_oop_map_cache);
+   if (oop_map_cache == nullptr) {
+-    MutexLocker x(OopMapCacheAlloc_lock);
+-    // Check if _oop_map_cache was allocated while we were waiting for this lock
+-    if ((oop_map_cache = _oop_map_cache) == nullptr) {
+-      oop_map_cache = new OopMapCache();
+-      // Ensure _oop_map_cache is stable, since it is examined without a lock
+-      Atomic::release_store(&_oop_map_cache, oop_map_cache);
++    // Try to install new instance atomically.
++    oop_map_cache = new OopMapCache();
++    OopMapCache* other = Atomic::cmpxchg(&_oop_map_cache, (OopMapCache*)nullptr, oop_map_cache);
++    if (other != nullptr) {
++      // Someone else managed to install before us, ditch local copy and use the existing one.
++      delete oop_map_cache;
++      oop_map_cache = other;
+     }
+   }
+   // _oop_map_cache is constant after init; lookup below does its own locking.
+diff --git a/src/hotspot/share/runtime/mutexLocker.cpp b/src/hotspot/share/runtime/mutexLocker.cpp
+index f7587bc6723..41bc71fc241 100644
+--- a/src/hotspot/share/runtime/mutexLocker.cpp
++++ b/src/hotspot/share/runtime/mutexLocker.cpp
+@@ -101,7 +101,6 @@ Mutex*   tty_lock                     = nullptr;
+ Mutex*   RawMonitor_lock              = nullptr;
+ Mutex*   PerfDataMemAlloc_lock        = nullptr;
+ Mutex*   PerfDataManager_lock         = nullptr;
+-Mutex*   OopMapCacheAlloc_lock        = nullptr;
+ 
+ Mutex*   FreeList_lock                = nullptr;
+ Mutex*   OldSets_lock                 = nullptr;
+@@ -356,7 +355,6 @@ void mutex_init() {
+     MUTEX_DEFL(PSOldGenExpand_lock          , PaddedMutex  , Heap_lock, true);
+   }
+ #endif
+-  MUTEX_DEFL(OopMapCacheAlloc_lock          , PaddedMutex  ,  Threads_lock, true);
+   MUTEX_DEFL(Module_lock                    , PaddedMutex  ,  ClassLoaderDataGraph_lock);
+   MUTEX_DEFL(SystemDictionary_lock          , PaddedMonitor, Module_lock);
+   MUTEX_DEFL(JNICritical_lock               , PaddedMonitor, AdapterHandlerLibrary_lock); // used for JNI critical regions
+diff --git a/src/hotspot/share/runtime/mutexLocker.hpp b/src/hotspot/share/runtime/mutexLocker.hpp
+index f83ce1ac873..e039312ea31 100644
+--- a/src/hotspot/share/runtime/mutexLocker.hpp
++++ b/src/hotspot/share/runtime/mutexLocker.hpp
+@@ -97,7 +97,6 @@ extern Mutex*   FullGCALot_lock;                 // a lock to make FullGCALot MT
+ extern Mutex*   RawMonitor_lock;
+ extern Mutex*   PerfDataMemAlloc_lock;           // a lock on the allocator for PerfData memory for performance data
+ extern Mutex*   PerfDataManager_lock;            // a long on access to PerfDataManager resources
+-extern Mutex*   OopMapCacheAlloc_lock;           // protects allocation of oop_map caches
+ 
+ extern Mutex*   FreeList_lock;                   // protects the free region list during safepoints
+ extern Mutex*   OldSets_lock;                    // protects the old region sets

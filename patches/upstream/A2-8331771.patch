@@ -1,0 +1,76 @@
+From f5f5870f4a600c579d082138d8f251dbd5d3ff13 Mon Sep 17 00:00:00 2001
+From: Xiaolong Peng <xlpeng@amazon.com>
+Date: Mon, 3 Jun 2024 08:16:32 +0000
+Subject: [PATCH] 8331771: ZGC: Remove OopMapCacheAlloc_lock ordering
+ workaround
+
+Reviewed-by: phh
+Backport-of: 5746137e8a46e1eb964fe8c4de015a62dc17a745
+---
+ src/hotspot/share/gc/shared/collectedHeap.hpp  |  1 -
+ src/hotspot/share/gc/shared/isGCActiveMark.cpp | 12 ------------
+ src/hotspot/share/gc/shared/isGCActiveMark.hpp |  6 ------
+ src/hotspot/share/gc/z/zVerify.cpp             |  3 ---
+ 4 files changed, 22 deletions(-)
+
+diff --git a/src/hotspot/share/gc/shared/collectedHeap.hpp b/src/hotspot/share/gc/shared/collectedHeap.hpp
+index bf0c09d1d4a..e2613c438f0 100644
+--- a/src/hotspot/share/gc/shared/collectedHeap.hpp
++++ b/src/hotspot/share/gc/shared/collectedHeap.hpp
+@@ -95,7 +95,6 @@ class CollectedHeap : public CHeapObj<mtGC> {
+   friend class VMStructs;
+   friend class JVMCIVMStructs;
+   friend class IsSTWGCActiveMark; // Block structured external access to _is_stw_gc_active
+-  friend class DisableIsSTWGCActiveMark; // Disable current IsSTWGCActiveMark
+   friend class MemAllocator;
+   friend class ParallelObjectIterator;
+ 
+diff --git a/src/hotspot/share/gc/shared/isGCActiveMark.cpp b/src/hotspot/share/gc/shared/isGCActiveMark.cpp
+index add6acaa01a..7c400f2acc0 100644
+--- a/src/hotspot/share/gc/shared/isGCActiveMark.cpp
++++ b/src/hotspot/share/gc/shared/isGCActiveMark.cpp
+@@ -42,15 +42,3 @@ IsSTWGCActiveMark::~IsSTWGCActiveMark() {
+   assert(heap->is_stw_gc_active(), "Sanity");
+   heap->_is_stw_gc_active = false;
+ }
+-
+-DisableIsSTWGCActiveMark::DisableIsSTWGCActiveMark() {
+-  CollectedHeap* heap = Universe::heap();
+-  assert(heap->is_stw_gc_active(), "Not reentrant");
+-  heap->_is_stw_gc_active = false;
+-}
+-
+-DisableIsSTWGCActiveMark::~DisableIsSTWGCActiveMark() {
+-  CollectedHeap* heap = Universe::heap();
+-  assert(!heap->is_stw_gc_active(), "Sanity");
+-  heap->_is_stw_gc_active = true;
+-}
+diff --git a/src/hotspot/share/gc/shared/isGCActiveMark.hpp b/src/hotspot/share/gc/shared/isGCActiveMark.hpp
+index c65c7ebe56a..e523c600ace 100644
+--- a/src/hotspot/share/gc/shared/isGCActiveMark.hpp
++++ b/src/hotspot/share/gc/shared/isGCActiveMark.hpp
+@@ -36,10 +36,4 @@ class IsSTWGCActiveMark : public StackObj {
+   ~IsSTWGCActiveMark();
+ };
+ 
+-class DisableIsSTWGCActiveMark : public StackObj {
+- public:
+-  DisableIsSTWGCActiveMark();
+-  ~DisableIsSTWGCActiveMark();
+-};
+-
+ #endif // SHARE_GC_SHARED_ISGCACTIVEMARK_HPP
+diff --git a/src/hotspot/share/gc/z/zVerify.cpp b/src/hotspot/share/gc/z/zVerify.cpp
+index 8a0cecc20f1..4b48da7d73c 100644
+--- a/src/hotspot/share/gc/z/zVerify.cpp
++++ b/src/hotspot/share/gc/z/zVerify.cpp
+@@ -493,9 +493,6 @@ void ZVerify::after_mark() {
+     roots_strong(true /* verify_after_old_mark */);
+   }
+   if (ZVerifyObjects) {
+-    // Workaround OopMapCacheAlloc_lock reordering with the StackWatermark_lock
+-    DisableIsSTWGCActiveMark mark;
+-
+     objects(false /* verify_weaks */);
+     guarantee(zverify_broken_object == zaddress::null, "Verification failed");
+   }
