@@ -58,6 +58,14 @@ cd openjdk
 # against, and git apply rejects whole files over minor context offsets
 # while patch --fuzz absorbs them.
 git reset --hard && git clean -df src/ > /dev/null
+
+# 21.0.5 把 InstanceKlass::_init_monitor 整个换成 mirror 上的 init_lock（Java 对象锁），
+# 同时删掉 being_linked 状态并重写 link/init/hierarchy 的加锁顺序。崩溃正好发生在
+# defineClass 路径上，单拎出来作为独立对照。
+#
+# 8335409（B2）修的是 8329665 引入的资源区问题，与本次改动无依赖，故未纳入。
+patch -p1 --fuzz=6 --no-backup-if-mismatch < ../patches/upstream/B1-8333542.patch
+
 patch -p1 --fuzz=6 --no-backup-if-mismatch < ../patches/jdk21u_android.diff
 # 21.0.2 起 UnixNativeDispatcher.c 引入 statx，bionic 上要跳过 libc 类型定义并补 getgr*_r
 patch -p1 --fuzz=6 --no-backup-if-mismatch < ../patches/jdk21u_android_21.0.12.diff

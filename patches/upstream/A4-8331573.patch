@@ -1,0 +1,553 @@
+From 2a21044977ce911d66277f86f997bbab08c1b279 Mon Sep 17 00:00:00 2001
+From: Aleksey Shipilev <shade@openjdk.org>
+Date: Fri, 31 May 2024 08:18:01 +0000
+Subject: [PATCH] 8331573: Rename CollectedHeap::is_gc_active to be explicitly
+ about STW GCs
+
+Reviewed-by: phh
+Backport-of: 1eec30a6c03b7f4028405dc9bdb4d2a663b3987d
+---
+ src/hotspot/share/gc/g1/g1CollectedHeap.cpp   |  4 +--
+ src/hotspot/share/gc/g1/g1CollectedHeap.hpp   |  2 +-
+ src/hotspot/share/gc/g1/g1FullGCScope.hpp     |  2 +-
+ src/hotspot/share/gc/g1/g1RemSet.cpp          |  2 +-
+ src/hotspot/share/gc/g1/g1VMOperations.cpp    |  2 +-
+ .../gc/parallel/parallelScavengeHeap.cpp      |  2 +-
+ .../share/gc/parallel/psParallelCompact.cpp   | 10 +++----
+ src/hotspot/share/gc/parallel/psScavenge.cpp  | 10 +++----
+ src/hotspot/share/gc/shared/collectedHeap.cpp |  2 +-
+ src/hotspot/share/gc/shared/collectedHeap.hpp | 12 ++++-----
+ .../share/gc/shared/genCollectedHeap.cpp      |  4 +--
+ .../share/gc/shared/genCollectedHeap.hpp      |  2 +-
+ .../share/gc/shared/isGCActiveMark.cpp        | 26 +++++++++----------
+ .../share/gc/shared/isGCActiveMark.hpp        | 14 +++++-----
+ src/hotspot/share/gc/shared/memAllocator.cpp  |  2 +-
+ src/hotspot/share/gc/shared/vmStructs_gc.hpp  |  2 +-
+ .../share/gc/shenandoah/shenandoahUtils.hpp   |  2 +-
+ src/hotspot/share/gc/x/xDriver.cpp            |  2 +-
+ src/hotspot/share/gc/z/zGeneration.cpp        |  2 +-
+ src/hotspot/share/gc/z/zVerify.cpp            |  2 +-
+ src/hotspot/share/jvmci/jvmciRuntime.cpp      |  2 +-
+ src/hotspot/share/memory/universe.cpp         |  4 +--
+ src/hotspot/share/memory/universe.hpp         |  2 +-
+ src/hotspot/share/oops/method.cpp             |  2 +-
+ src/hotspot/share/oops/oop.cpp                |  2 +-
+ src/hotspot/share/prims/forte.cpp             |  2 +-
+ src/hotspot/share/runtime/jniHandles.cpp      |  4 +--
+ 27 files changed, 61 insertions(+), 63 deletions(-)
+
+diff --git a/src/hotspot/share/gc/g1/g1CollectedHeap.cpp b/src/hotspot/share/gc/g1/g1CollectedHeap.cpp
+index f59de9b44e3..9b6b22a29e7 100644
+--- a/src/hotspot/share/gc/g1/g1CollectedHeap.cpp
++++ b/src/hotspot/share/gc/g1/g1CollectedHeap.cpp
+@@ -2486,7 +2486,7 @@ void G1CollectedHeap::expand_heap_after_young_collection(){
+ 
+ bool G1CollectedHeap::do_collection_pause_at_safepoint() {
+   assert_at_safepoint_on_vm_thread();
+-  guarantee(!is_gc_active(), "collection is not reentrant");
++  guarantee(!is_stw_gc_active(), "collection is not reentrant");
+ 
+   if (GCLocker::check_active_before_gc()) {
+     return false;
+@@ -2554,7 +2554,7 @@ void G1CollectedHeap::retire_tlabs() {
+ void G1CollectedHeap::do_collection_pause_at_safepoint_helper() {
+   ResourceMark rm;
+ 
+-  IsGCActiveMark active_gc_mark;
++  IsSTWGCActiveMark active_gc_mark;
+   GCIdMark gc_id_mark;
+   SvcGCMarker sgcm(SvcGCMarker::MINOR);
+ 
+diff --git a/src/hotspot/share/gc/g1/g1CollectedHeap.hpp b/src/hotspot/share/gc/g1/g1CollectedHeap.hpp
+index 447535f2f86..88f4f680800 100644
+--- a/src/hotspot/share/gc/g1/g1CollectedHeap.hpp
++++ b/src/hotspot/share/gc/g1/g1CollectedHeap.hpp
+@@ -753,7 +753,7 @@ class G1CollectedHeap : public CollectedHeap {
+   // false if unable to do the collection due to the GC locker being
+   // active, true otherwise.
+   // precondition: at safepoint on VM thread
+-  // precondition: !is_gc_active()
++  // precondition: !is_stw_gc_active()
+   bool do_collection_pause_at_safepoint();
+ 
+   // Helper for do_collection_pause_at_safepoint, containing the guts
+diff --git a/src/hotspot/share/gc/g1/g1FullGCScope.hpp b/src/hotspot/share/gc/g1/g1FullGCScope.hpp
+index f3d89c7646f..ab3b99fea04 100644
+--- a/src/hotspot/share/gc/g1/g1FullGCScope.hpp
++++ b/src/hotspot/share/gc/g1/g1FullGCScope.hpp
+@@ -52,7 +52,7 @@ class G1FullGCScope : public StackObj {
+   SvcGCMarker             _svc_marker;
+   STWGCTimer              _timer;
+   G1FullGCTracer*         _tracer;
+-  IsGCActiveMark          _active;
++  IsSTWGCActiveMark       _active;
+   G1FullGCJFRTracerMark   _tracer_mark;
+   ClearedAllSoftRefs      _soft_refs;
+   G1FullGCMonitoringScope _monitoring_scope;
+diff --git a/src/hotspot/share/gc/g1/g1RemSet.cpp b/src/hotspot/share/gc/g1/g1RemSet.cpp
+index 58adb87f86c..a22b43fc6ab 100644
+--- a/src/hotspot/share/gc/g1/g1RemSet.cpp
++++ b/src/hotspot/share/gc/g1/g1RemSet.cpp
+@@ -1520,7 +1520,7 @@ bool G1RemSet::clean_card_before_refine(CardValue** const card_ptr_addr) {
+ 
+ void G1RemSet::refine_card_concurrently(CardValue* const card_ptr,
+                                         const uint worker_id) {
+-  assert(!_g1h->is_gc_active(), "Only call concurrently");
++  assert(!_g1h->is_stw_gc_active(), "Only call concurrently");
+   check_card_ptr(card_ptr, _ct);
+ 
+   // Construct the MemRegion representing the card.
+diff --git a/src/hotspot/share/gc/g1/g1VMOperations.cpp b/src/hotspot/share/gc/g1/g1VMOperations.cpp
+index c19c399cfb6..bdee54c8ac3 100644
+--- a/src/hotspot/share/gc/g1/g1VMOperations.cpp
++++ b/src/hotspot/share/gc/g1/g1VMOperations.cpp
+@@ -168,7 +168,7 @@ void VM_G1PauseConcurrent::doit() {
+ 
+   G1ConcGCMonitoringScope monitoring_scope(g1h->monitoring_support());
+   SvcGCMarker sgcm(SvcGCMarker::CONCURRENT);
+-  IsGCActiveMark x;
++  IsSTWGCActiveMark x;
+ 
+   work();
+ }
+diff --git a/src/hotspot/share/gc/parallel/parallelScavengeHeap.cpp b/src/hotspot/share/gc/parallel/parallelScavengeHeap.cpp
+index 40488093f7d..d344742256a 100644
+--- a/src/hotspot/share/gc/parallel/parallelScavengeHeap.cpp
++++ b/src/hotspot/share/gc/parallel/parallelScavengeHeap.cpp
+@@ -455,7 +455,7 @@ void ParallelScavengeHeap::do_full_collection(bool clear_all_soft_refs) {
+ HeapWord* ParallelScavengeHeap::failed_mem_allocate(size_t size) {
+   assert(SafepointSynchronize::is_at_safepoint(), "should be at safepoint");
+   assert(Thread::current() == (Thread*)VMThread::vm_thread(), "should be in vm thread");
+-  assert(!is_gc_active(), "not reentrant");
++  assert(!is_stw_gc_active(), "not reentrant");
+   assert(!Heap_lock->owned_by_self(), "this thread should not own the Heap_lock");
+ 
+   // We assume that allocation in eden will fail unless we collect.
+diff --git a/src/hotspot/share/gc/parallel/psParallelCompact.cpp b/src/hotspot/share/gc/parallel/psParallelCompact.cpp
+index 741d415fe91..de3f5b581aa 100644
+--- a/src/hotspot/share/gc/parallel/psParallelCompact.cpp
++++ b/src/hotspot/share/gc/parallel/psParallelCompact.cpp
+@@ -1688,9 +1688,9 @@ bool PSParallelCompact::invoke(bool maximum_heap_compaction) {
+          "should be in vm thread");
+ 
+   ParallelScavengeHeap* heap = ParallelScavengeHeap::heap();
+-  assert(!heap->is_gc_active(), "not reentrant");
++  assert(!heap->is_stw_gc_active(), "not reentrant");
+ 
+-  IsGCActiveMark mark;
++  IsSTWGCActiveMark mark;
+ 
+   if (ScavengeBeforeFullGC) {
+     PSScavenge::invoke_no_policy();
+@@ -1921,7 +1921,7 @@ class PCAddThreadRootsMarkingTaskClosure : public ThreadClosure {
+ public:
+   PCAddThreadRootsMarkingTaskClosure(uint worker_id) : _worker_id(worker_id) { }
+   void do_thread(Thread* thread) {
+-    assert(ParallelScavengeHeap::heap()->is_gc_active(), "called outside gc");
++    assert(ParallelScavengeHeap::heap()->is_stw_gc_active(), "called outside gc");
+ 
+     ResourceMark rm;
+ 
+@@ -1938,7 +1938,7 @@ class PCAddThreadRootsMarkingTaskClosure : public ThreadClosure {
+ };
+ 
+ void steal_marking_work(TaskTerminator& terminator, uint worker_id) {
+-  assert(ParallelScavengeHeap::heap()->is_gc_active(), "called outside gc");
++  assert(ParallelScavengeHeap::heap()->is_stw_gc_active(), "called outside gc");
+ 
+   ParCompactionManager* cm =
+     ParCompactionManager::gc_thread_compaction_manager(worker_id);
+@@ -2401,7 +2401,7 @@ void PSParallelCompact::write_block_fill_histogram()
+ #endif // #ifdef ASSERT
+ 
+ static void compaction_with_stealing_work(TaskTerminator* terminator, uint worker_id) {
+-  assert(ParallelScavengeHeap::heap()->is_gc_active(), "called outside gc");
++  assert(ParallelScavengeHeap::heap()->is_stw_gc_active(), "called outside gc");
+ 
+   ParCompactionManager* cm =
+     ParCompactionManager::gc_thread_compaction_manager(worker_id);
+diff --git a/src/hotspot/share/gc/parallel/psScavenge.cpp b/src/hotspot/share/gc/parallel/psScavenge.cpp
+index 7da789261c0..bcea2c80e25 100644
+--- a/src/hotspot/share/gc/parallel/psScavenge.cpp
++++ b/src/hotspot/share/gc/parallel/psScavenge.cpp
+@@ -84,7 +84,7 @@ ParallelScavengeTracer        PSScavenge::_gc_tracer;
+ CollectorCounters*            PSScavenge::_counters = nullptr;
+ 
+ static void scavenge_roots_work(ParallelRootType::Value root_type, uint worker_id) {
+-  assert(ParallelScavengeHeap::heap()->is_gc_active(), "called outside gc");
++  assert(ParallelScavengeHeap::heap()->is_stw_gc_active(), "called outside gc");
+ 
+   PSPromotionManager* pm = PSPromotionManager::gc_thread_promotion_manager(worker_id);
+   PSPromoteRootsClosure  roots_to_old_closure(pm);
+@@ -115,7 +115,7 @@ static void scavenge_roots_work(ParallelRootType::Value root_type, uint worker_i
+ }
+ 
+ static void steal_work(TaskTerminator& terminator, uint worker_id) {
+-  assert(ParallelScavengeHeap::heap()->is_gc_active(), "called outside gc");
++  assert(ParallelScavengeHeap::heap()->is_stw_gc_active(), "called outside gc");
+ 
+   PSPromotionManager* pm =
+     PSPromotionManager::gc_thread_promotion_manager(worker_id);
+@@ -232,11 +232,11 @@ class ParallelScavengeRefProcProxyTask : public RefProcProxyTask {
+ bool PSScavenge::invoke() {
+   assert(SafepointSynchronize::is_at_safepoint(), "should be at safepoint");
+   assert(Thread::current() == (Thread*)VMThread::vm_thread(), "should be in vm thread");
+-  assert(!ParallelScavengeHeap::heap()->is_gc_active(), "not reentrant");
++  assert(!ParallelScavengeHeap::heap()->is_stw_gc_active(), "not reentrant");
+ 
+   ParallelScavengeHeap* const heap = ParallelScavengeHeap::heap();
+   PSAdaptiveSizePolicy* policy = heap->size_policy();
+-  IsGCActiveMark mark;
++  IsSTWGCActiveMark mark;
+ 
+   const bool scavenge_done = PSScavenge::invoke_no_policy();
+   const bool need_full_gc = !scavenge_done;
+@@ -264,7 +264,7 @@ class PSThreadRootsTaskClosure : public ThreadClosure {
+ public:
+   PSThreadRootsTaskClosure(uint worker_id) : _worker_id(worker_id) { }
+   virtual void do_thread(Thread* thread) {
+-    assert(ParallelScavengeHeap::heap()->is_gc_active(), "called outside gc");
++    assert(ParallelScavengeHeap::heap()->is_stw_gc_active(), "called outside gc");
+ 
+     PSPromotionManager* pm = PSPromotionManager::gc_thread_promotion_manager(_worker_id);
+     PSScavengeRootsClosure roots_closure(pm);
+diff --git a/src/hotspot/share/gc/shared/collectedHeap.cpp b/src/hotspot/share/gc/shared/collectedHeap.cpp
+index 95fe3b1737c..89b39195e72 100644
+--- a/src/hotspot/share/gc/shared/collectedHeap.cpp
++++ b/src/hotspot/share/gc/shared/collectedHeap.cpp
+@@ -241,7 +241,7 @@ bool CollectedHeap::is_oop(oop object) const {
+ CollectedHeap::CollectedHeap() :
+   _capacity_at_last_gc(0),
+   _used_at_last_gc(0),
+-  _is_gc_active(false),
++  _is_stw_gc_active(false),
+   _last_whole_heap_examined_time_ns(os::javaTimeNanos()),
+   _total_collections(0),
+   _total_full_collections(0),
+diff --git a/src/hotspot/share/gc/shared/collectedHeap.hpp b/src/hotspot/share/gc/shared/collectedHeap.hpp
+index 217bc0cd865..bf0c09d1d4a 100644
+--- a/src/hotspot/share/gc/shared/collectedHeap.hpp
++++ b/src/hotspot/share/gc/shared/collectedHeap.hpp
+@@ -94,8 +94,8 @@ class ParallelObjectIterator : public StackObj {
+ class CollectedHeap : public CHeapObj<mtGC> {
+   friend class VMStructs;
+   friend class JVMCIVMStructs;
+-  friend class IsGCActiveMark; // Block structured external access to _is_gc_active
+-  friend class DisableIsGCActiveMark; // Disable current IsGCActiveMark
++  friend class IsSTWGCActiveMark; // Block structured external access to _is_stw_gc_active
++  friend class DisableIsSTWGCActiveMark; // Disable current IsSTWGCActiveMark
+   friend class MemAllocator;
+   friend class ParallelObjectIterator;
+ 
+@@ -114,7 +114,7 @@ class CollectedHeap : public CHeapObj<mtGC> {
+   // Not used by all GCs
+   MemRegion _reserved;
+ 
+-  bool _is_gc_active;
++  bool _is_stw_gc_active;
+ 
+   // (Minimum) Alignment reserve for TLABs and PLABs.
+   static size_t _lab_alignment_reserve;
+@@ -382,10 +382,8 @@ class CollectedHeap : public CHeapObj<mtGC> {
+   // allocated object.
+   virtual bool requires_barriers(stackChunkOop obj) const = 0;
+ 
+-  // Returns "true" iff there is a stop-world GC in progress.  (I assume
+-  // that it should answer "false" for the concurrent part of a concurrent
+-  // collector -- dld).
+-  bool is_gc_active() const { return _is_gc_active; }
++  // Returns "true" iff there is a stop-world GC in progress.
++  bool is_stw_gc_active() const { return _is_stw_gc_active; }
+ 
+   // Total number of GC collections (started)
+   unsigned int total_collections() const { return _total_collections; }
+diff --git a/src/hotspot/share/gc/shared/genCollectedHeap.cpp b/src/hotspot/share/gc/shared/genCollectedHeap.cpp
+index d67a4cb636b..fd61c4b45da 100644
+--- a/src/hotspot/share/gc/shared/genCollectedHeap.cpp
++++ b/src/hotspot/share/gc/shared/genCollectedHeap.cpp
+@@ -457,7 +457,7 @@ void GenCollectedHeap::do_collection(bool           full,
+   assert(my_thread->is_VM_thread(), "only VM thread");
+   assert(Heap_lock->is_locked(),
+          "the requesting thread should have the Heap_lock");
+-  guarantee(!is_gc_active(), "collection is not reentrant");
++  guarantee(!is_stw_gc_active(), "collection is not reentrant");
+ 
+   if (GCLocker::check_active_before_gc()) {
+     return; // GC is disabled (e.g. JNI GetXXXCritical operation)
+@@ -468,7 +468,7 @@ void GenCollectedHeap::do_collection(bool           full,
+ 
+   ClearedAllSoftRefs casr(do_clear_all_soft_refs, soft_ref_policy());
+ 
+-  AutoModifyRestore<bool> temporarily(_is_gc_active, true);
++  AutoModifyRestore<bool> temporarily(_is_stw_gc_active, true);
+ 
+   bool complete = full && (max_generation == OldGen);
+   bool old_collects_young = complete && !ScavengeBeforeFullGC;
+diff --git a/src/hotspot/share/gc/shared/genCollectedHeap.hpp b/src/hotspot/share/gc/shared/genCollectedHeap.hpp
+index 271703b6dc0..41cd2078f23 100644
+--- a/src/hotspot/share/gc/shared/genCollectedHeap.hpp
++++ b/src/hotspot/share/gc/shared/genCollectedHeap.hpp
+@@ -270,7 +270,7 @@ class GenCollectedHeap : public CollectedHeap {
+     _old_gen->update_gc_stats(current_generation, full);
+   }
+ 
+-  bool no_gc_in_progress() { return !is_gc_active(); }
++  bool no_gc_in_progress() { return !is_stw_gc_active(); }
+ 
+   void prepare_for_verify() override;
+   void verify(VerifyOption option) override;
+diff --git a/src/hotspot/share/gc/shared/isGCActiveMark.cpp b/src/hotspot/share/gc/shared/isGCActiveMark.cpp
+index c797ff43e5a..add6acaa01a 100644
+--- a/src/hotspot/share/gc/shared/isGCActiveMark.cpp
++++ b/src/hotspot/share/gc/shared/isGCActiveMark.cpp
+@@ -29,28 +29,28 @@
+ #include "utilities/debug.hpp"
+ 
+ // This class provides a method for block structured setting of the
+-// _is_gc_active state without requiring accessors in CollectedHeap
++// _is_stw_gc_active state without requiring accessors in CollectedHeap
+ 
+-IsGCActiveMark::IsGCActiveMark() {
++IsSTWGCActiveMark::IsSTWGCActiveMark() {
+   CollectedHeap* heap = Universe::heap();
+-  assert(!heap->is_gc_active(), "Not reentrant");
+-  heap->_is_gc_active = true;
++  assert(!heap->is_stw_gc_active(), "Not reentrant");
++  heap->_is_stw_gc_active = true;
+ }
+ 
+-IsGCActiveMark::~IsGCActiveMark() {
++IsSTWGCActiveMark::~IsSTWGCActiveMark() {
+   CollectedHeap* heap = Universe::heap();
+-  assert(heap->is_gc_active(), "Sanity");
+-  heap->_is_gc_active = false;
++  assert(heap->is_stw_gc_active(), "Sanity");
++  heap->_is_stw_gc_active = false;
+ }
+ 
+-DisableIsGCActiveMark::DisableIsGCActiveMark() {
++DisableIsSTWGCActiveMark::DisableIsSTWGCActiveMark() {
+   CollectedHeap* heap = Universe::heap();
+-  assert(heap->is_gc_active(), "Not reentrant");
+-  heap->_is_gc_active = false;
++  assert(heap->is_stw_gc_active(), "Not reentrant");
++  heap->_is_stw_gc_active = false;
+ }
+ 
+-DisableIsGCActiveMark::~DisableIsGCActiveMark() {
++DisableIsSTWGCActiveMark::~DisableIsSTWGCActiveMark() {
+   CollectedHeap* heap = Universe::heap();
+-  assert(!heap->is_gc_active(), "Sanity");
+-  heap->_is_gc_active = true;
++  assert(!heap->is_stw_gc_active(), "Sanity");
++  heap->_is_stw_gc_active = true;
+ }
+diff --git a/src/hotspot/share/gc/shared/isGCActiveMark.hpp b/src/hotspot/share/gc/shared/isGCActiveMark.hpp
+index c6d95d8a634..c65c7ebe56a 100644
+--- a/src/hotspot/share/gc/shared/isGCActiveMark.hpp
++++ b/src/hotspot/share/gc/shared/isGCActiveMark.hpp
+@@ -28,18 +28,18 @@
+ #include "memory/allocation.hpp"
+ 
+ // This class provides a method for block structured setting of the
+-// _is_gc_active state without requiring accessors in CollectedHeap
++// _is_stw_gc_active state without requiring accessors in CollectedHeap
+ 
+-class IsGCActiveMark : public StackObj {
++class IsSTWGCActiveMark : public StackObj {
+  public:
+-  IsGCActiveMark();
+-  ~IsGCActiveMark();
++  IsSTWGCActiveMark();
++  ~IsSTWGCActiveMark();
+ };
+ 
+-class DisableIsGCActiveMark : public StackObj {
++class DisableIsSTWGCActiveMark : public StackObj {
+  public:
+-  DisableIsGCActiveMark();
+-  ~DisableIsGCActiveMark();
++  DisableIsSTWGCActiveMark();
++  ~DisableIsSTWGCActiveMark();
+ };
+ 
+ #endif // SHARE_GC_SHARED_ISGCACTIVEMARK_HPP
+diff --git a/src/hotspot/share/gc/shared/memAllocator.cpp b/src/hotspot/share/gc/shared/memAllocator.cpp
+index ed54128d34a..e4fc2a63c4c 100644
+--- a/src/hotspot/share/gc/shared/memAllocator.cpp
++++ b/src/hotspot/share/gc/shared/memAllocator.cpp
+@@ -145,7 +145,7 @@ void MemAllocator::Allocation::verify_before() {
+   JavaThread* THREAD = _thread; // For exception macros.
+   assert(!HAS_PENDING_EXCEPTION, "Should not allocate with exception pending");
+   debug_only(check_for_valid_allocation_state());
+-  assert(!Universe::heap()->is_gc_active(), "Allocation during gc not allowed");
++  assert(!Universe::heap()->is_stw_gc_active(), "Allocation during GC pause not allowed");
+ }
+ 
+ #ifdef ASSERT
+diff --git a/src/hotspot/share/gc/shared/vmStructs_gc.hpp b/src/hotspot/share/gc/shared/vmStructs_gc.hpp
+index acd153cd45d..be22e957efa 100644
+--- a/src/hotspot/share/gc/shared/vmStructs_gc.hpp
++++ b/src/hotspot/share/gc/shared/vmStructs_gc.hpp
+@@ -96,7 +96,7 @@
+   nonstatic_field(CardTableBarrierSet,         _card_table,                                   CardTable*)                            \
+                                                                                                                                      \
+   nonstatic_field(CollectedHeap,               _reserved,                                     MemRegion)                             \
+-  nonstatic_field(CollectedHeap,               _is_gc_active,                                 bool)                                  \
++  nonstatic_field(CollectedHeap,               _is_stw_gc_active,                             bool)                                  \
+   nonstatic_field(CollectedHeap,               _total_collections,                            unsigned int)                          \
+                                                                                                                                      \
+   nonstatic_field(ContiguousSpace,            _compaction_top,                               HeapWord*)                             \
+diff --git a/src/hotspot/share/gc/shenandoah/shenandoahUtils.hpp b/src/hotspot/share/gc/shenandoah/shenandoahUtils.hpp
+index af32a20013a..15f0ee61407 100644
+--- a/src/hotspot/share/gc/shenandoah/shenandoahUtils.hpp
++++ b/src/hotspot/share/gc/shenandoah/shenandoahUtils.hpp
+@@ -132,7 +132,7 @@ class ShenandoahGCPauseMark : public StackObj {
+   ShenandoahHeap* const _heap;
+   const GCIdMark                _gc_id_mark;
+   const SvcGCMarker             _svc_gc_mark;
+-  const IsGCActiveMark          _is_gc_active_mark;
++  const IsSTWGCActiveMark       _is_gc_active_mark;
+   TraceMemoryManagerStats       _trace_pause;
+ 
+ public:
+diff --git a/src/hotspot/share/gc/x/xDriver.cpp b/src/hotspot/share/gc/x/xDriver.cpp
+index f76d9f4e586..b78e155d3a7 100644
+--- a/src/hotspot/share/gc/x/xDriver.cpp
++++ b/src/hotspot/share/gc/x/xDriver.cpp
+@@ -116,7 +116,7 @@ class VM_XOperation : public VM_Operation {
+ 
+     // Setup GC id and active marker
+     GCIdMark gc_id_mark(_gc_id);
+-    IsGCActiveMark gc_active_mark;
++    IsSTWGCActiveMark gc_active_mark;
+ 
+     // Verify before operation
+     XVerify::before_zoperation();
+diff --git a/src/hotspot/share/gc/z/zGeneration.cpp b/src/hotspot/share/gc/z/zGeneration.cpp
+index 0b131c65248..3db9f8772d6 100644
+--- a/src/hotspot/share/gc/z/zGeneration.cpp
++++ b/src/hotspot/share/gc/z/zGeneration.cpp
+@@ -438,7 +438,7 @@ class VM_ZOperation : public VM_Operation {
+   virtual void doit() {
+     // Setup GC id and active marker
+     GCIdMark gc_id_mark(_gc_id);
+-    IsGCActiveMark gc_active_mark;
++    IsSTWGCActiveMark gc_active_mark;
+ 
+     // Verify before operation
+     ZVerify::before_zoperation();
+diff --git a/src/hotspot/share/gc/z/zVerify.cpp b/src/hotspot/share/gc/z/zVerify.cpp
+index b168610db3a..8a0cecc20f1 100644
+--- a/src/hotspot/share/gc/z/zVerify.cpp
++++ b/src/hotspot/share/gc/z/zVerify.cpp
+@@ -494,7 +494,7 @@ void ZVerify::after_mark() {
+   }
+   if (ZVerifyObjects) {
+     // Workaround OopMapCacheAlloc_lock reordering with the StackWatermark_lock
+-    DisableIsGCActiveMark mark;
++    DisableIsSTWGCActiveMark mark;
+ 
+     objects(false /* verify_weaks */);
+     guarantee(zverify_broken_object == zaddress::null, "Verification failed");
+diff --git a/src/hotspot/share/jvmci/jvmciRuntime.cpp b/src/hotspot/share/jvmci/jvmciRuntime.cpp
+index 73a19d01173..70ff2370f99 100644
+--- a/src/hotspot/share/jvmci/jvmciRuntime.cpp
++++ b/src/hotspot/share/jvmci/jvmciRuntime.cpp
+@@ -859,7 +859,7 @@ static OopStorage* object_handles() {
+ }
+ 
+ jlong JVMCIRuntime::make_oop_handle(const Handle& obj) {
+-  assert(!Universe::heap()->is_gc_active(), "can't extend the root set during GC");
++  assert(!Universe::heap()->is_stw_gc_active(), "can't extend the root set during GC pause");
+   assert(oopDesc::is_oop(obj()), "not an oop");
+ 
+   oop* ptr = OopHandle(object_handles(), obj()).ptr_raw();
+diff --git a/src/hotspot/share/memory/universe.cpp b/src/hotspot/share/memory/universe.cpp
+index de479d3e9e4..6bdc619c62c 100644
+--- a/src/hotspot/share/memory/universe.cpp
++++ b/src/hotspot/share/memory/universe.cpp
+@@ -1291,8 +1291,8 @@ bool Universe::release_fullgc_alot_dummy() {
+   return true;
+ }
+ 
+-bool Universe::is_gc_active() {
+-  return heap()->is_gc_active();
++bool Universe::is_stw_gc_active() {
++  return heap()->is_stw_gc_active();
+ }
+ 
+ bool Universe::is_in_heap(const void* p) {
+diff --git a/src/hotspot/share/memory/universe.hpp b/src/hotspot/share/memory/universe.hpp
+index aee154a98bc..83e8ac2707a 100644
+--- a/src/hotspot/share/memory/universe.hpp
++++ b/src/hotspot/share/memory/universe.hpp
+@@ -320,7 +320,7 @@ class Universe: AllStatic {
+   // The particular choice of collected heap.
+   static CollectedHeap* heap() { return _collectedHeap; }
+ 
+-  DEBUG_ONLY(static bool is_gc_active();)
++  DEBUG_ONLY(static bool is_stw_gc_active();)
+   DEBUG_ONLY(static bool is_in_heap(const void* p);)
+   DEBUG_ONLY(static bool is_in_heap_or_null(const void* p) { return p == nullptr || is_in_heap(p); })
+ 
+diff --git a/src/hotspot/share/oops/method.cpp b/src/hotspot/share/oops/method.cpp
+index c5693b02b05..2ae8b9d3bae 100644
+--- a/src/hotspot/share/oops/method.cpp
++++ b/src/hotspot/share/oops/method.cpp
+@@ -310,7 +310,7 @@ void Method::mask_for(int bci, InterpreterOopMap* mask) {
+   methodHandle h_this(Thread::current(), this);
+   // Only GC uses the OopMapCache during thread stack root scanning
+   // any other uses generate an oopmap but do not save it in the cache.
+-  if (Universe::heap()->is_gc_active()) {
++  if (Universe::heap()->is_stw_gc_active()) {
+     method_holder()->mask_for(h_this, bci, mask);
+   } else {
+     OopMapCache::compute_one_oop_map(h_this, bci, mask);
+diff --git a/src/hotspot/share/oops/oop.cpp b/src/hotspot/share/oops/oop.cpp
+index a0b3de53649..68dab1fee1e 100644
+--- a/src/hotspot/share/oops/oop.cpp
++++ b/src/hotspot/share/oops/oop.cpp
+@@ -238,6 +238,6 @@ bool oopDesc::size_might_change() {
+   // the grey portion of an already copied array. This will cause the first
+   // disjunct below to fail if the two comparands are computed across such
+   // a concurrent change.
+-  return Universe::heap()->is_gc_active() && is_objArray() && is_forwarded() && (UseParallelGC || UseG1GC);
++  return Universe::heap()->is_stw_gc_active() && is_objArray() && is_forwarded() && (UseParallelGC || UseG1GC);
+ }
+ #endif
+diff --git a/src/hotspot/share/prims/forte.cpp b/src/hotspot/share/prims/forte.cpp
+index 412c1496336..6615ccd2c89 100644
+--- a/src/hotspot/share/prims/forte.cpp
++++ b/src/hotspot/share/prims/forte.cpp
+@@ -601,7 +601,7 @@ void AsyncGetCallTrace(ASGCT_CallTrace *trace, jint depth, void* ucontext) {
+     return;
+   }
+ 
+-  if (Universe::heap()->is_gc_active()) {
++  if (Universe::heap()->is_stw_gc_active()) {
+     trace->num_frames = ticks_GC_active; // -2
+     return;
+   }
+diff --git a/src/hotspot/share/runtime/jniHandles.cpp b/src/hotspot/share/runtime/jniHandles.cpp
+index 25c8aa8b10b..a74b56063dc 100644
+--- a/src/hotspot/share/runtime/jniHandles.cpp
++++ b/src/hotspot/share/runtime/jniHandles.cpp
+@@ -83,7 +83,7 @@ static void report_handle_allocation_failure(AllocFailType alloc_failmode,
+ }
+ 
+ jobject JNIHandles::make_global(Handle obj, AllocFailType alloc_failmode) {
+-  assert(!Universe::heap()->is_gc_active(), "can't extend the root set during GC");
++  assert(!Universe::heap()->is_stw_gc_active(), "can't extend the root set during GC pause");
+   assert(!current_thread_in_native(), "must not be in native");
+   jobject res = nullptr;
+   if (!obj.is_null()) {
+@@ -105,7 +105,7 @@ jobject JNIHandles::make_global(Handle obj, AllocFailType alloc_failmode) {
+ }
+ 
+ jweak JNIHandles::make_weak_global(Handle obj, AllocFailType alloc_failmode) {
+-  assert(!Universe::heap()->is_gc_active(), "can't extend the root set during GC");
++  assert(!Universe::heap()->is_stw_gc_active(), "can't extend the root set during GC pause");
+   assert(!current_thread_in_native(), "must not be in native");
+   jweak res = nullptr;
+   if (!obj.is_null()) {
