@@ -59,6 +59,8 @@ cd openjdk
 # while patch --fuzz absorbs them.
 git reset --hard && git clean -df src/ > /dev/null
 patch -p1 --fuzz=6 --no-backup-if-mismatch < ../patches/jdk21u_android.diff
+# 21.0.2 起 UnixNativeDispatcher.c 引入 statx，bionic 上要跳过 libc 类型定义并补 getgr*_r
+git apply --whitespace=fix ../patches/jdk21u_android_21.0.12.diff
 # glibc >= 2.42 exposes the C23 uabs(int), clashing with hotspot's static one
 git apply --whitespace=fix ../patches/jdk21u_c23_uabs.diff
 # GitHub runner 的 date 来自 uutils coreutils，--version 输出不含 GNU/BusyBox，
