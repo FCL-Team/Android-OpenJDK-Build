@@ -1,0 +1,106 @@
+From b99bff9e2ef77f5294c27cdedad5c997c57ff60d Mon Sep 17 00:00:00 2001
+From: Goetz Lindenmaier <goetz@openjdk.org>
+Date: Tue, 17 Sep 2024 09:24:13 +0000
+Subject: [PATCH] 8337622: IllegalArgumentException in
+ java.lang.reflect.Field.get
+
+Backport-of: 41e31d6b0ae00d70b6fb20c89318fde2bc605edb
+---
+ src/hotspot/share/classfile/javaClasses.cpp   |  7 ---
+ src/hotspot/share/classfile/javaClasses.hpp   |  1 +
+ .../reflect/ComponentTypeFieldTest.java       | 50 +++++++++++++++++++
+ 3 files changed, 51 insertions(+), 7 deletions(-)
+ create mode 100644 test/hotspot/jtreg/runtime/reflect/ComponentTypeFieldTest.java
+
+diff --git a/src/hotspot/share/classfile/javaClasses.cpp b/src/hotspot/share/classfile/javaClasses.cpp
+index f016573becd..54e8f0d8112 100644
+--- a/src/hotspot/share/classfile/javaClasses.cpp
++++ b/src/hotspot/share/classfile/javaClasses.cpp
+@@ -1435,19 +1435,12 @@ void java_lang_Class::compute_offsets() {
+ 
+   InstanceKlass* k = vmClasses::Class_klass();
+   CLASS_FIELDS_DO(FIELD_COMPUTE_OFFSET);
+-
+-  // Init lock is a C union with component_mirror.  Only instanceKlass mirrors have
+-  // init_lock and only ArrayKlass mirrors have component_mirror.  Since both are oops
+-  // GC treats them the same.
+-  _init_lock_offset = _component_mirror_offset;
+-
+   CLASS_INJECTED_FIELDS(INJECTED_FIELD_COMPUTE_OFFSET);
+ }
+ 
+ #if INCLUDE_CDS
+ void java_lang_Class::serialize_offsets(SerializeClosure* f) {
+   f->do_bool(&_offsets_computed);
+-  f->do_u4((u4*)&_init_lock_offset);
+ 
+   CLASS_FIELDS_DO(FIELD_SERIALIZE_OFFSET);
+ 
+diff --git a/src/hotspot/share/classfile/javaClasses.hpp b/src/hotspot/share/classfile/javaClasses.hpp
+index 1a5334a7273..79f80dfe976 100644
+--- a/src/hotspot/share/classfile/javaClasses.hpp
++++ b/src/hotspot/share/classfile/javaClasses.hpp
+@@ -208,6 +208,7 @@ class java_lang_String : AllStatic {
+   macro(java_lang_Class, protection_domain,      object_signature,  false) \
+   macro(java_lang_Class, signers,                object_signature,  false) \
+   macro(java_lang_Class, source_file,            object_signature,  false) \
++  macro(java_lang_Class, init_lock,              object_signature,  false)
+ 
+ class java_lang_Class : AllStatic {
+   friend class VMStructs;
+diff --git a/test/hotspot/jtreg/runtime/reflect/ComponentTypeFieldTest.java b/test/hotspot/jtreg/runtime/reflect/ComponentTypeFieldTest.java
+new file mode 100644
+index 00000000000..6296a7f970e
+--- /dev/null
++++ b/test/hotspot/jtreg/runtime/reflect/ComponentTypeFieldTest.java
+@@ -0,0 +1,50 @@
++/*
++ * Copyright (c) 2024, Oracle and/or its affiliates. All rights reserved.
++ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
++ *
++ * This code is free software; you can redistribute it and/or modify it
++ * under the terms of the GNU General Public License version 2 only, as
++ * published by the Free Software Foundation.
++ *
++ * This code is distributed in the hope that it will be useful, but WITHOUT
++ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
++ * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
++ * version 2 for more details (a copy is included in the LICENSE file that
++ * accompanied this code).
++ *
++ * You should have received a copy of the GNU General Public License version
++ * 2 along with this work; if not, write to the Free Software Foundation,
++ * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
++ *
++ * Please contact Oracle, 500 Oracle Parkway, Redwood Shores, CA 94065 USA
++ * or visit www.oracle.com if you need additional information or have any
++ * questions.
++ */
++
++/*
++ * @test
++ * @bug 8337622
++ * @summary (reflect) java.lang.Class componentType field not found.
++ * @library /test/lib
++ * @modules java.base/java.lang:open
++ * @run main ComponentTypeFieldTest
++ */
++
++import java.lang.reflect.Field;
++import static jdk.test.lib.Asserts.*;
++
++public class ComponentTypeFieldTest {
++
++    public static void main(String[] args) throws Exception {
++        Field f = Class.class.getDeclaredField("componentType");
++        f.setAccessible(true);
++        Object val = f.get(Runnable.class);
++        assertTrue(val == null);
++        System.out.println("val is " + val);
++
++        Object arrayVal = f.get(Integer[].class);
++        System.out.println("val is " + arrayVal);
++        String arrayValString = arrayVal.toString();
++        assertTrue(arrayValString.equals("class java.lang.Integer"));
++    }
++}

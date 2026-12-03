@@ -58,6 +58,14 @@ cd openjdk
 # against, and git apply rejects whole files over minor context offsets
 # while patch --fuzz absorbs them.
 git reset --hard && git clean -df src/ > /dev/null
+
+# 在 B 组（21.0.4 + 8333542）之上补上 8337622。
+# 8333542 把 mirror 的 init_lock 做成了 component_mirror 的 C union（两者共用槽位），
+# 8337622 把这个 union 拆成独立字段。B 组崩、A 组不崩已经说明 8333542 是回归点，
+# 这一组用来判断崩溃到底出在 union 上还是 8333542 的其余部分。
+patch -p1 --fuzz=6 --no-backup-if-mismatch < ../patches/upstream/B1-8333542.patch
+patch -p1 --fuzz=6 --no-backup-if-mismatch < ../patches/upstream/B3-8337622.patch
+
 patch -p1 --fuzz=6 --no-backup-if-mismatch < ../patches/jdk21u_android.diff
 # 21.0.2 起 UnixNativeDispatcher.c 引入 statx，bionic 上要跳过 libc 类型定义并补 getgr*_r
 patch -p1 --fuzz=6 --no-backup-if-mismatch < ../patches/jdk21u_android_21.0.12.diff
