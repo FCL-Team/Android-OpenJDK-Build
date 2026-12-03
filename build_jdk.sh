@@ -58,6 +58,11 @@ cd openjdk
 # against, and git apply rejects whole files over minor context offsets
 # while patch --fuzz absorbs them.
 git reset --hard && git clean -df src/ > /dev/null
+
+# 反向验证：21.0.5 去掉 8333542（类初始化锁从 VM Monitor 换成 mirror 的 init_lock），
+# 21.0.4 + 8333542 已实测崩溃，这里确认单独回退该提交即可恢复稳定。
+patch -R -p1 --fuzz=6 --no-backup-if-mismatch < ../patches/upstream/B1-8333542.patch
+
 patch -p1 --fuzz=6 --no-backup-if-mismatch < ../patches/jdk21u_android.diff
 # 21.0.2 起 UnixNativeDispatcher.c 引入 statx，bionic 上要跳过 libc 类型定义并补 getgr*_r
 patch -p1 --fuzz=6 --no-backup-if-mismatch < ../patches/jdk21u_android_21.0.12.diff
