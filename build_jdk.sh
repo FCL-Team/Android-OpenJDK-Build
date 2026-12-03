@@ -58,6 +58,12 @@ cd openjdk
 # against, and git apply rejects whole files over minor context offsets
 # while patch --fuzz absorbs them.
 git reset --hard && git clean -df src/ > /dev/null
+
+# 8333542 里唯一把「VM 内部 Monitor」换成「Java 堆对象 monitor」的一处：
+# ConstantPoolCache 的三个方法改用 resolved_references 数组的锁。
+# 这里只搬这一处、其余保持 21.0.4，用来单独验证换锁对象是否是回归原因。
+patch -p1 --fuzz=6 --no-backup-if-mismatch < ../patches/upstream/C1-cpcache-lock.patch
+
 patch -p1 --fuzz=6 --no-backup-if-mismatch < ../patches/jdk21u_android.diff
 # 21.0.2 起 UnixNativeDispatcher.c 引入 statx，bionic 上要跳过 libc 类型定义并补 getgr*_r
 patch -p1 --fuzz=6 --no-backup-if-mismatch < ../patches/jdk21u_android_21.0.12.diff
