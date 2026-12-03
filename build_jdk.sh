@@ -58,6 +58,13 @@ cd openjdk
 # against, and git apply rejects whole files over minor context offsets
 # while patch --fuzz absorbs them.
 git reset --hard && git clean -df src/ > /dev/null
+
+# 与 B 组的唯一差别：把 InstanceKlass::_init_monitor 字段及其生命周期放回去，
+# 其余（init_lock 迁移、cpCache 换锁、being_linked 删除）与 B 组完全一致。
+# 用来验证「删掉这个 8 字节字段导致 InstanceKlass 布局位移」是否是崩溃原因。
+patch -p1 --fuzz=6 --no-backup-if-mismatch < ../patches/upstream/B1-8333542.patch
+patch -p1 --fuzz=6 --no-backup-if-mismatch < ../patches/upstream/C2-keepfield.patch
+
 patch -p1 --fuzz=6 --no-backup-if-mismatch < ../patches/jdk21u_android.diff
 # 21.0.2 起 UnixNativeDispatcher.c 引入 statx，bionic 上要跳过 libc 类型定义并补 getgr*_r
 patch -p1 --fuzz=6 --no-backup-if-mismatch < ../patches/jdk21u_android_21.0.12.diff
