@@ -1,14 +1,32 @@
 diff --git a/make/autoconf/flags-cflags.m4 b/make/autoconf/flags-cflags.m4
-index 1fdd0143a..705b3e1f9 100644
+index 1d9c4971c..ffd442b64 100644
 --- a/make/autoconf/flags-cflags.m4
 +++ b/make/autoconf/flags-cflags.m4
-@@ -409,4 +409,4 @@ AC_DEFUN([FLAGS_SETUP_CFLAGS_HELPER],
+@@ -68,13 +68,7 @@ AC_DEFUN([FLAGS_SETUP_SHARED_LIBS],
+       fi
+       SET_SHARED_LIBRARY_NAME='-Wl,-soname=[$]1'
+ 
+-      # arm specific settings
+-      if test "x$OPENJDK_TARGET_CPU" = "xarm"; then
+-        # '-Wl,-z,origin' isn't used on arm.
+-        SET_SHARED_LIBRARY_ORIGIN='-Wl,-rpath,\$$$$ORIGIN[$]1'
+-      else
+-        SET_SHARED_LIBRARY_ORIGIN="-Wl,-z,origin $SET_EXECUTABLE_ORIGIN"
+-      fi
++      SET_SHARED_LIBRARY_ORIGIN="-Wl,-z,origin $SET_EXECUTABLE_ORIGIN"
+     fi
+ 
+   elif test "x$TOOLCHAIN_TYPE" = xmicrosoft; then
+@@ -470,7 +464,7 @@ AC_DEFUN([FLAGS_SETUP_CFLAGS_HELPER],
+   #### OS DEFINES, these should be independent on toolchain
    if test "x$OPENJDK_TARGET_OS" = xlinux; then
      CFLAGS_OS_DEF_JVM="-DLINUX -D_FILE_OFFSET_BITS=64"
 -    CFLAGS_OS_DEF_JDK="-D_GNU_SOURCE -D_REENTRANT -D_FILE_OFFSET_BITS=64"
 +    CFLAGS_OS_DEF_JDK="-D_GNU_SOURCE -D_REENTRANT -D_FILE_OFFSET_BITS=64 -D__USE_BSD"
    elif test "x$OPENJDK_TARGET_OS" = xmacosx; then
-@@ -785,12 +785,6 @@ AC_DEFUN([FLAGS_SETUP_CFLAGS_CPU_DEP],
+     CFLAGS_OS_DEF_JVM="-D_ALLBSD_SOURCE -D_DARWIN_C_SOURCE -D_XOPEN_SOURCE"
+     CFLAGS_OS_DEF_JDK="-D_ALLBSD_SOURCE -D_DARWIN_UNLIMITED_SELECT"
+@@ -806,12 +800,6 @@ AC_DEFUN([FLAGS_SETUP_CFLAGS_CPU_DEP],
      fi
    fi
  
@@ -22,10 +40,10 @@ index 1fdd0143a..705b3e1f9 100644
      REPRODUCIBLE_CFLAGS="-experimental:deterministic"
      FLAGS_COMPILER_CHECK_ARGUMENTS(ARGUMENT: [${REPRODUCIBLE_CFLAGS}],
 diff --git a/make/autoconf/lib-freetype.m4 b/make/autoconf/lib-freetype.m4
-index 6a7109342..2d74ffc5b 100644
+index 8d524c8c8..5399a8bd7 100644
 --- a/make/autoconf/lib-freetype.m4
 +++ b/make/autoconf/lib-freetype.m4
-@@ -103,7 +103,8 @@ AC_DEFUN_ONCE([LIB_SETUP_FREETYPE],
+@@ -105,7 +105,8 @@ AC_DEFUN_ONCE([LIB_SETUP_FREETYPE],
    FREETYPE_TO_USE=bundled
    if test "x$OPENJDK_TARGET_OS" != "xwindows" && \
        test "x$OPENJDK_TARGET_OS" != "xmacosx" && \
@@ -36,21 +54,18 @@ index 6a7109342..2d74ffc5b 100644
    fi
    if test "x$with_freetype" != "x" ; then
 diff --git a/make/autoconf/libraries.m4 b/make/autoconf/libraries.m4
-index a50ce5731..eb9545984 100644
+index 5daacdc1c..eff7feb95 100644
 --- a/make/autoconf/libraries.m4
 +++ b/make/autoconf/libraries.m4
-@@ -42,8 +42,8 @@ m4_include([lib-tests.m4])
- AC_DEFUN_ONCE([LIB_DETERMINE_DEPENDENCIES],
- [
+@@ -44,6 +44,7 @@ AC_DEFUN_ONCE([LIB_DETERMINE_DEPENDENCIES],
    # Check if X11 is needed
--  if test "x$OPENJDK_TARGET_OS" = xwindows || test "x$OPENJDK_TARGET_OS" = xmacosx; then
--    # No X11 support on windows or macosx
-+  if test "x$OPENJDK_TARGET_OS" = xwindows || test "x$OPENJDK_TARGET_OS" = xmacosx || test "x$OPENJDK_TARGET_OS" = xandroid; then
-+    # No X11 support on windows, macosx or android
+   if test "x$OPENJDK_TARGET_OS" = xwindows ||
+      test "x$OPENJDK_TARGET_OS" = xmacosx ||
++     test "x$OPENJDK_TARGET_OS" = xandroid ||
+      test "x$ENABLE_HEADLESS_ONLY" = xtrue; then
      NEEDS_LIB_X11=false
    else
-     # All other instances need X11, even if building headless only, libawt still
-@@ -52,8 +52,8 @@ AC_DEFUN_ONCE([LIB_DETERMINE_DEPENDENCIES],
+@@ -52,8 +53,8 @@ AC_DEFUN_ONCE([LIB_DETERMINE_DEPENDENCIES],
    fi
  
    # Check if fontconfig is needed
@@ -61,11 +76,25 @@ index a50ce5731..eb9545984 100644
      NEEDS_LIB_FONTCONFIG=false
    else
      # All other instances need fontconfig, even if building headless only,
+@@ -74,12 +75,7 @@ AC_DEFUN_ONCE([LIB_DETERMINE_DEPENDENCIES],
+     NEEDS_LIB_FREETYPE=true
+   fi
+ 
+-  # Check if alsa is needed
+-  if test "x$OPENJDK_TARGET_OS" = xlinux; then
+-    NEEDS_LIB_ALSA=true
+-  else
+-    NEEDS_LIB_ALSA=false
+-  fi
++  NEEDS_LIB_ALSA=false
+ 
+   # Check if ffi is needed
+   if HOTSPOT_CHECK_JVM_VARIANT(zero) || test "x$ENABLE_FALLBACK_LINKER" = "xtrue"; then
 diff --git a/make/autoconf/platform.m4 b/make/autoconf/platform.m4
-index babb24a9b..bcf1e9b41 100644
+index 28aea489f..23966251b 100644
 --- a/make/autoconf/platform.m4
 +++ b/make/autoconf/platform.m4
-@@ -202,6 +202,10 @@ AC_DEFUN([PLATFORM_EXTRACT_VARS_FROM_OS],
+@@ -190,6 +190,10 @@ AC_DEFUN([PLATFORM_EXTRACT_VARS_FROM_OS],
        VAR_OS=linux
        VAR_OS_TYPE=unix
        ;;
@@ -77,10 +106,34 @@ index babb24a9b..bcf1e9b41 100644
        VAR_OS=macosx
        VAR_OS_TYPE=unix
 diff --git a/make/autoconf/toolchain.m4 b/make/autoconf/toolchain.m4
-index adb4e182d..e2ee96798 100644
+index f3ef44d38..84c4b635f 100644
 --- a/make/autoconf/toolchain.m4
 +++ b/make/autoconf/toolchain.m4
-@@ -903,11 +903,14 @@ AC_DEFUN_ONCE([TOOLCHAIN_SETUP_BUILD_COMPILERS],
+@@ -35,10 +35,10 @@
+ m4_include([toolchain_microsoft.m4])
+ 
+ # All valid toolchains, regardless of platform (used by help.m4)
+-VALID_TOOLCHAINS_all="gcc clang microsoft"
++VALID_TOOLCHAINS_all="clang gcc microsoft"
+ 
+ # These toolchains are valid on different platforms
+-VALID_TOOLCHAINS_linux="gcc clang"
++VALID_TOOLCHAINS_linux="clang gcc"
+ VALID_TOOLCHAINS_macosx="clang"
+ VALID_TOOLCHAINS_aix="clang"
+ VALID_TOOLCHAINS_windows="microsoft"
+@@ -871,8 +871,8 @@ AC_DEFUN_ONCE([TOOLCHAIN_SETUP_BUILD_COMPILERS],
+         UTIL_REQUIRE_PROGS(BUILD_CC, clang)
+         UTIL_REQUIRE_PROGS(BUILD_CXX, clang++)
+       else
+-        UTIL_REQUIRE_PROGS(BUILD_CC, cc gcc)
+-        UTIL_REQUIRE_PROGS(BUILD_CXX, CC g++)
++        UTIL_REQUIRE_PROGS(BUILD_CC, clang gcc)
++        UTIL_REQUIRE_PROGS(BUILD_CXX, clang++ g++)
+       fi
+       UTIL_LOOKUP_PROGS(BUILD_NM, nm gcc-nm)
+       UTIL_LOOKUP_PROGS(BUILD_AR, ar gcc-ar lib)
+@@ -887,11 +887,14 @@ AC_DEFUN_ONCE([TOOLCHAIN_SETUP_BUILD_COMPILERS],
  
      PATH="$OLDPATH"
  
@@ -101,10 +154,11 @@ index adb4e182d..e2ee96798 100644
      # If we are not cross compiling, use the normal target compilers for
      # building the build platform executables.
 diff --git a/make/common/JdkNativeCompilation.gmk b/make/common/JdkNativeCompilation.gmk
-index 6a963ac2c..349ff126b 100644
+index 0285669ff..21b0d31eb 100644
 --- a/make/common/JdkNativeCompilation.gmk
 +++ b/make/common/JdkNativeCompilation.gmk
-@@ -41,5 +41,11 @@ FindSrcDirsForLib += \
+@@ -30,6 +30,12 @@ ifeq ($(INCLUDE), true)
+ 
  include NativeCompilation.gmk
  
 +ifeq ($(OPENJDK_TARGET_OS), android)
@@ -117,10 +171,10 @@ index 6a963ac2c..349ff126b 100644
    $(call uniq, $(wildcard \
        $(TOPDIR)/src/$(strip $1)/$(OPENJDK_TARGET_OS)/native/$(strip $2) \
 diff --git a/make/common/Modules.gmk b/make/common/Modules.gmk
-index 0eb0fb2dd..e0431de0b 100644
+index 725424d76..5976b7d8a 100644
 --- a/make/common/Modules.gmk
 +++ b/make/common/Modules.gmk
-@@ -83,6 +83,10 @@ GENERATED_SRC_DIRS += \
+@@ -78,6 +78,10 @@ GENERATED_SRC_DIRS += \
  TOP_SRC_DIRS += \
      $(TOPDIR)/src \
      #
@@ -132,10 +186,10 @@ index 0eb0fb2dd..e0431de0b 100644
  SRC_SUBDIRS += $(OPENJDK_TARGET_OS)/classes
  ifneq ($(OPENJDK_TARGET_OS), $(OPENJDK_TARGET_OS_TYPE))
 diff --git a/make/common/Utils.gmk b/make/common/Utils.gmk
-index 00e73f7dd..70accf224 100644
+index 4868a9f12..4a55f8c16 100644
 --- a/make/common/Utils.gmk
 +++ b/make/common/Utils.gmk
-@@ -346,6 +346,12 @@ check-jvm-variant = \
+@@ -157,6 +157,12 @@ MakeDir = \
  isTargetOs = \
    $(strip $(if $(filter $(OPENJDK_TARGET_OS), $1), true, false))
  
@@ -148,58 +202,133 @@ index 00e73f7dd..70accf224 100644
  isTargetOsType = \
    $(strip $(if $(filter $(OPENJDK_TARGET_OS_TYPE), $1), true, false))
  
+diff --git a/make/conf/branding.conf b/make/conf/branding.conf
+index 912e4f622..27fd26607 100644
+--- a/make/conf/branding.conf
++++ b/make/conf/branding.conf
+@@ -25,7 +25,7 @@
+ 
+ LAUNCHER_NAME=openjdk
+ PRODUCT_NAME=OpenJDK
+-PRODUCT_SUFFIX="Runtime Environment"
++PRODUCT_SUFFIX="Android Runtime Environment"
+ JDK_RC_PLATFORM_NAME=Platform
+ COMPANY_NAME=N/A
+ HOTSPOT_VM_DISTRO="OpenJDK"
+diff --git a/make/data/hotspot-symbols/version-script-clang.txt b/make/data/hotspot-symbols/version-script-clang.txt
+index 351d64fdd..08ab416cd 100644
+--- a/make/data/hotspot-symbols/version-script-clang.txt
++++ b/make/data/hotspot-symbols/version-script-clang.txt
+@@ -3,6 +3,5 @@ SUNWprivate_1.1 {
+     *;
+ 
+   local:
+-    _fini;
+-    _init;
++    *;
+ };
+diff --git a/make/data/hotspot-symbols/version-script-gcc.txt b/make/data/hotspot-symbols/version-script-gcc.txt
+index 29578bf7c..568fe6375 100644
+--- a/make/data/hotspot-symbols/version-script-gcc.txt
++++ b/make/data/hotspot-symbols/version-script-gcc.txt
+@@ -2,10 +2,4 @@ SUNWprivate_1.1 {
+   global:
+     *;
+ 
+-  local:
+-    __bss_start;
+-    _edata;
+-    _end;
+-    _fini;
+-    _init;
+ };
+diff --git a/make/hotspot/lib/JvmFlags.gmk b/make/hotspot/lib/JvmFlags.gmk
+index 57b632ee5..55a202cab 100644
+--- a/make/hotspot/lib/JvmFlags.gmk
++++ b/make/hotspot/lib/JvmFlags.gmk
+@@ -52,6 +52,12 @@ JVM_CFLAGS_INCLUDES += \
+     -I$(TOPDIR)/src/java.base/share/native/libjimage \
+     #
+ 
++ifeq ($(call isTargetOs, android ios), true)
++  JVM_CFLAGS_INCLUDES += \
++    -I$(TOPDIR)/src/hotspot/os/linux \
++    #
++endif
++
+ # INCLUDE_SUFFIX_* is only meant for including the proper
+ # platform files. Don't use it to guard code. Use the value of
+ # HOTSPOT_TARGET_CPU_DEFINE etc. instead.
 diff --git a/make/hotspot/lib/JvmOverrideFiles.gmk b/make/hotspot/lib/JvmOverrideFiles.gmk
-index 377018cdb..c1c624896 100644
+index 3eedb64a5..d773c5f94 100644
 --- a/make/hotspot/lib/JvmOverrideFiles.gmk
 +++ b/make/hotspot/lib/JvmOverrideFiles.gmk
-@@ -66,4 +66,5 @@ ifeq ($(call isTargetOs, linux), true)
+@@ -63,7 +63,8 @@ ifeq ($(call isTargetOs, linux), true)
+       $(OPT_SPEED_SRC) \
        #
-
+ 
 -  ifeq ($(call isTargetCpu, x86), true)
 +  #ifeq ($(call isTargetCpu, x86), true)
 +  ifeq (false, true)
      # Performance measurements show that by compiling GC related code, we could
+     # significantly reduce the GC pause time on 32 bit Linux/Unix platforms by
+     # compiling without the PIC flag (-fPIC on linux).
 diff --git a/make/modules/java.base/lib/CoreLibraries.gmk b/make/modules/java.base/lib/CoreLibraries.gmk
-index 186eff3d6..ca76357b0 100644
+index 316103be4..a6124b344 100644
 --- a/make/modules/java.base/lib/CoreLibraries.gmk
 +++ b/make/modules/java.base/lib/CoreLibraries.gmk
-@@ -117,3 +117,6 @@ $(eval $(call SetupJdkLibrary, BUILD_LIBJAVA, \
+@@ -73,6 +73,9 @@ $(eval $(call SetupJdkLibrary, BUILD_LIBJAVA, \
+ 
  TARGETS += $(BUILD_LIBJAVA)
  
 +ifeq ($(OPENJDK_TARGET_OS), linux)
 +  $(BUILD_LIBJAVA): $(BUILD_LIBTINYICONV)
 +endif
  ################################################################################
+ ## Build libzip
+ ################################################################################
 diff --git a/make/modules/java.desktop/Lib.gmk b/make/modules/java.desktop/Lib.gmk
-index be1ac3f1f..4dd31c4b1 100644
+index 1c4395048..81550eee4 100644
 --- a/make/modules/java.desktop/Lib.gmk
 +++ b/make/modules/java.desktop/Lib.gmk
-@@ -76,4 +76,4 @@ ifeq ($(call isTargetOs, aix), false)
-   ))
+@@ -80,7 +80,7 @@ ifeq ($(ENABLE_JSOUND), true)
+         LIBS_windows := advapi32.lib dsound.lib ole32.lib user32.lib winmm.lib, \
+     ))
  
--  TARGETS += $(BUILD_LIBJSOUND)
-+  # TARGETS += $(BUILD_LIBJSOUND)
+-    TARGETS += $(BUILD_LIBJSOUND)
++    # TARGETS += $(BUILD_LIBJSOUND)
+   endif
  endif
+ 
 diff --git a/make/modules/java.desktop/lib/ClientLibraries.gmk b/make/modules/java.desktop/lib/ClientLibraries.gmk
-index 96576bb8d..13dd8e3e5 100644
+index c9eb87fa7..0f266f40c 100644
 --- a/make/modules/java.desktop/lib/ClientLibraries.gmk
 +++ b/make/modules/java.desktop/lib/ClientLibraries.gmk
-@@ -409,3 +409,3 @@ $(eval $(call SetupJdkLibrary, BUILD_LIBFONTMANAGER, \
-     JDK_LIBS_macosx := libawt_lwawt, \
--    JDK_LIBS_unix := java.base:libjvm, \
-+    JDK_LIBS_unix := java.base:libjvm libawt_headless, \
-     LIBS := $(LIBFONTMANAGER_LIBS), \
-@@ -777,4 +777,4 @@ ifeq ($(ENABLE_HEADLESS_ONLY), false)
+@@ -276,7 +276,7 @@ ifeq ($(ENABLE_HEADLESS_ONLY), false)
+       STATIC_LIB_EXCLUDE_OBJS := $(LIBSPLASHSCREEN_STATIC_LIB_EXCLUDE_OBJS), \
    ))
  
 -  TARGETS += $(BUILD_LIBSPLASHSCREEN)
 +  # TARGETS += $(BUILD_LIBSPLASHSCREEN)
  endif
+ 
+ ################################################################################
+@@ -412,7 +412,7 @@ $(eval $(call SetupJdkLibrary, BUILD_LIBFONTMANAGER, \
+     LDFLAGS_aix := -Wl$(COMMA)-berok, \
+     JDK_LIBS := libawt java.base:libjava $(LIBFONTMANAGER_JDK_LIBS), \
+     JDK_LIBS_macosx := libawt_lwawt, \
+-    JDK_LIBS_unix := java.base:libjvm, \
++    JDK_LIBS_unix := java.base:libjvm libawt_headless, \
+     LIBS := $(LIBFONTMANAGER_LIBS), \
+     LIBS_unix := $(LIBM), \
+     LIBS_macosx := \
 diff --git a/make/modules/java.instrument/Lib.gmk b/make/modules/java.instrument/Lib.gmk
-index ae985b315..c93425263 100644
+index 609814c86..808abceda 100644
 --- a/make/modules/java.instrument/Lib.gmk
 +++ b/make/modules/java.instrument/Lib.gmk
-@@ -36,6 +36,8 @@ endif
+@@ -35,10 +35,12 @@ include LibCommon.gmk
+ $(eval $(call SetupJdkLibrary, BUILD_LIBINSTRUMENT, \
+     NAME := instrument, \
      OPTIMIZATION := LOW, \
 +    EXTRA_SRC := java.base:libtinyiconv, \
      CFLAGS := $(ICONV_CFLAGS), \
@@ -208,11 +337,14 @@ index ae985b315..c93425263 100644
      CFLAGS_release := -DNO_JPLIS_LOGGING, \
 +    CXXFLAGS := $(CXXFLAGS_JDKLIB), \
      LDFLAGS := $(ICONV_LDFLAGS), \
+     JDK_LIBS := java.base:libjava java.base:libjli java.base:libjvm, \
+     LIBS := $(ICONV_LIBS), \
 diff --git a/make/modules/jdk.hotspot.agent/Lib.gmk b/make/modules/jdk.hotspot.agent/Lib.gmk
-index 478d199e5..9477a96c9 100644
+index ed8de631d..858ad08d7 100644
 --- a/make/modules/jdk.hotspot.agent/Lib.gmk
 +++ b/make/modules/jdk.hotspot.agent/Lib.gmk
-@@ -76,5 +76,5 @@ $(eval $(call SetupJdkLibrary, BUILD_LIBSA, \
+@@ -80,6 +80,6 @@ $(eval $(call SetupJdkLibrary, BUILD_LIBSAPROC, \
+     LIBS_windows := dbgeng.lib, \
  ))
  
 -TARGETS += $(BUILD_LIBSAPROC)
@@ -220,19 +352,23 @@ index 478d199e5..9477a96c9 100644
  
  ################################################################################
 diff --git a/make/modules/jdk.jdwp.agent/Lib.gmk b/make/modules/jdk.jdwp.agent/Lib.gmk
-index b5ea40803..f92adb8d3 100644
+index ce58e145f..b183a346a 100644
 --- a/make/modules/jdk.jdwp.agent/Lib.gmk
 +++ b/make/modules/jdk.jdwp.agent/Lib.gmk
-@@ -52,2 +52,4 @@ $(eval $(call SetupJdkLibrary, BUILD_LIBJDWP, \
+@@ -53,6 +53,8 @@ TARGETS += $(BUILD_LIBDT_SOCKET)
+ $(eval $(call SetupJdkLibrary, BUILD_LIBJDWP, \
+     NAME := jdwp, \
      OPTIMIZATION := LOW, \
 +    CXXFLAGS := $(CXXFLAGS_JDKLIB), \
 +    EXTRA_SRC := java.base:libtinyiconv, \
      CFLAGS := -DJDWP_LOGGING $(ICONV_CFLAGS), \
+     LDFLAGS := $(ICONV_LDFLAGS), \
+     EXTRA_HEADER_DIRS := \
 diff --git a/src/hotspot/cpu/arm/icache_arm.cpp b/src/hotspot/cpu/arm/icache_arm.cpp
-index 61fcb8a35..93d2ad4f4 100644
+index 53e982475..fc8fc1cbf 100644
 --- a/src/hotspot/cpu/arm/icache_arm.cpp
 +++ b/src/hotspot/cpu/arm/icache_arm.cpp
-@@ -31,7 +31,7 @@
+@@ -30,7 +30,7 @@
  
  
  static int icache_flush(address addr, int lines, int magic) {
@@ -242,10 +378,11 @@ index 61fcb8a35..93d2ad4f4 100644
  }
  
 diff --git a/src/hotspot/os/linux/os_linux.cpp b/src/hotspot/os/linux/os_linux.cpp
-index 42680218d..403d8905b 100644
+index 37173d992..697be5648 100644
 --- a/src/hotspot/os/linux/os_linux.cpp
 +++ b/src/hotspot/os/linux/os_linux.cpp
-@@ -140,6 +140,6 @@
+@@ -136,7 +136,7 @@
+ 
  #define MAX_PATH    (2 * K)
  
 -#ifdef MUSL_LIBC
@@ -253,7 +390,7 @@ index 42680218d..403d8905b 100644
  // dlvsym is not a part of POSIX
  // and musl libc doesn't implement it.
  static void *dlvsym(void *handle,
-@@ -214,6 +214,8 @@ static int clock_tics_per_sec = 100;
+@@ -212,6 +212,8 @@ static malloc_info_func_t g_malloc_info = nullptr;
  // avoid this
  static bool suppress_primordial_thread_resolution = false;
  
@@ -261,13 +398,17 @@ index 42680218d..403d8905b 100644
 +
  // utility functions
  
- julong os::Linux::available_memory_in_container() {
-@@ -348,2 +350,4 @@ bool os::Linux::get_tick_information(CPUPerfTicks* pticks, int which_logical_cpu
-     #define SYS_gettid 143
-+   #elif defined(__arm64__) || defined(__aarch64__)
-+     #define SYS_gettid 178
+ bool os::available_memory(physical_memory_size_type& value) {
+@@ -492,6 +494,8 @@ bool os::Linux::get_tick_information(CPUPerfTicks* pticks, int which_logical_cpu
+     #define SYS_gettid 224
+   #elif defined(__amd64__)
+     #define SYS_gettid 186
++  #elif defined(__arm64__) || defined(__aarch64__)
++    #define SYS_gettid 178
    #else
-@@ -535,6 +539,7 @@ extern "C" void breakpoint() {
+     #error "Define SYS_gettid for this architecture"
+   #endif
+@@ -675,6 +679,7 @@ void os::init_system_properties_values() {
  // detecting pthread library
  
  void os::Linux::libpthread_init() {
@@ -275,7 +416,7 @@ index 42680218d..403d8905b 100644
    // Save glibc and pthread version strings.
  #if !defined(_CS_GNU_LIBC_VERSION) || \
      !defined(_CS_GNU_LIBPTHREAD_VERSION)
-@@ -559,6 +564,9 @@ void os::Linux::libpthread_init() {
+@@ -699,6 +704,9 @@ void os::Linux::libpthread_init() {
    confstr(_CS_GNU_LIBPTHREAD_VERSION, str, n);
    os::Linux::set_libpthread_version(str);
  #endif
@@ -285,7 +426,7 @@ index 42680218d..403d8905b 100644
  }
  
  /////////////////////////////////////////////////////////////////////////////
-@@ -1348,7 +1356,13 @@ int os::current_process_id() {
+@@ -1524,7 +1532,13 @@ int os::current_process_id() {
  
  // This must be hard coded because it's the system's temporary
  // directory not the java application's temp directory, ala java.io.tmpdir.
@@ -300,7 +441,7 @@ index 42680218d..403d8905b 100644
  
  // check if addr is inside libjvm.so
  bool os::address_is_in_vm(address addr) {
-@@ -1420,6 +1434,30 @@ bool os::dll_address_to_library_name(address addr, char* buf,
+@@ -1599,6 +1613,30 @@ bool os::dll_address_to_library_name(address addr, char* buf,
    return false;
  }
  
@@ -331,7 +472,7 @@ index 42680218d..403d8905b 100644
  // Remember the stack's state. The Linux dynamic linker will change
  // the stack to 'executable' at most once, so we must safepoint only once.
  bool os::Linux::_stack_is_executable = false;
-@@ -1753,6 +1791,7 @@ void * os::Linux::dll_load_in_vmthread(const char *filename, char *ebuf,
+@@ -1993,6 +2031,7 @@ void * os::Linux::dll_load_in_vmthread(const char *filename, char *ebuf,
  }
  
  const char* os::Linux::dll_path(void* lib) {
@@ -339,7 +480,7 @@ index 42680218d..403d8905b 100644
    struct link_map *lmap;
    const char* l_path = nullptr;
    assert(lib != nullptr, "dll_path parameter must not be null");
-@@ -1762,6 +1801,9 @@ const char* os::Linux::dll_path(void* lib) {
+@@ -2002,6 +2041,9 @@ const char* os::Linux::dll_path(void* lib) {
      l_path = lmap->l_name;
    }
    return l_path;
@@ -349,7 +490,9 @@ index 42680218d..403d8905b 100644
  }
  
  static unsigned count_newlines(const char* s) {
-@@ -2475,2 +2517,16 @@ void os::jvm_path(char *buf, jint buflen) {
+@@ -2900,6 +2942,20 @@ void os::jvm_path(char *buf, jint buflen) {
+                                          CAST_FROM_FN_PTR(address, os::jvm_path),
+                                          dli_fname, sizeof(dli_fname), nullptr);
    assert(ret, "cannot locate libjvm");
 +
 +#ifdef __ANDROID__
@@ -366,7 +509,9 @@ index 42680218d..403d8905b 100644
 +  snprintf(buf, buflen, /* "%s/lib/%s/server/%s", java_home_var, cpu_arch, */ "%s", dli_fname);
 +#else // !__ANDROID__
    char *rp = nullptr;
-@@ -2540,6 +2596,7 @@ void os::jvm_path(char *buf, jint buflen) {
+   if (ret && dli_fname[0] != '\0') {
+     rp = os::realpath(dli_fname, buf, buflen);
+@@ -2944,6 +3000,7 @@ void os::jvm_path(char *buf, jint buflen) {
        }
      }
    }
@@ -374,7 +519,7 @@ index 42680218d..403d8905b 100644
  
    strncpy(saved_jvm_path, buf, MAXPATHLEN);
    saved_jvm_path[MAXPATHLEN - 1] = '\0';
-@@ -2855,7 +2912,8 @@ void os::Linux::sched_getcpu_init() {
+@@ -3305,7 +3362,8 @@ void os::Linux::sched_getcpu_init() {
    }
  
    if (sched_getcpu() == -1) {
@@ -384,7 +529,7 @@ index 42680218d..403d8905b 100644
    }
  }
  
-@@ -5101,7 +5178,46 @@ bool os::is_thread_cpu_time_supported() {
+@@ -5264,7 +5322,46 @@ bool os::is_thread_cpu_time_supported() {
  // Linux doesn't yet have a (official) notion of processor sets,
  // so just return the system wide load average.
  int os::loadavg(double loadavg[], int nelem) {
@@ -433,13 +578,13 @@ index 42680218d..403d8905b 100644
  
  // Get the default path to the core file
 diff --git a/src/hotspot/os/linux/os_perf_linux.cpp b/src/hotspot/os/linux/os_perf_linux.cpp
-index ff416d47e..fca2f6aa4 100644
+index ff9a82bae..5702fd634 100644
 --- a/src/hotspot/os/linux/os_perf_linux.cpp
 +++ b/src/hotspot/os/linux/os_perf_linux.cpp
-@@ -45,9 +45,312 @@
+@@ -35,7 +35,18 @@
  #include <dlfcn.h>
- #include <pthread.h>
- #include <limits.h>
+ #include <errno.h>
+ #include <fcntl.h>
 +#ifndef __ANDROID__
  #include <ifaddrs.h>
 +#else
@@ -452,7 +597,12 @@ index ff416d47e..fca2f6aa4 100644
 +#include <net/if.h>
 +#include <stdint.h>
 +#endif
- #include <fcntl.h>
+ #include <limits.h>
+ #include <pthread.h>
+ #include <stdarg.h>
+@@ -47,6 +58,299 @@
+ #include <sys/types.h>
+ #include <unistd.h>
  
 +#ifdef __ANDROID__
 +/*
@@ -746,14 +896,15 @@ index ff416d47e..fca2f6aa4 100644
 +}
 +#endif
 +
++
  /**
     /proc/[number]/stat
                Status information about the process.  This is used by ps(1).  It is defined in /usr/src/linux/fs/proc/array.c.
 diff --git a/src/hotspot/os/posix/os_posix.cpp b/src/hotspot/os/posix/os_posix.cpp
-index cf0f48974..04a5930b5 100644
+index 0b514cd29..1d86766cc 100644
 --- a/src/hotspot/os/posix/os_posix.cpp
 +++ b/src/hotspot/os/posix/os_posix.cpp
-@@ -74,7 +74,9 @@
+@@ -83,7 +83,9 @@
  #include <sys/wait.h>
  #include <time.h>
  #include <unistd.h>
@@ -763,16 +914,32 @@ index cf0f48974..04a5930b5 100644
  
  #ifdef __APPLE__
    #include <crt_externs.h>
-@@ -453,2 +455,3 @@ void os::Posix::print_load_average(outputStream* st) {
+@@ -566,6 +568,7 @@ void os::Posix::print_load_average(outputStream* st) {
+ // unfortunately it does not work on macOS and Linux because the utx chain has no entry
+ // for reboot at least on my test machines
  void os::Posix::print_uptime_info(outputStream* st) {
 +#ifndef __ANDROID__
    int bootsec = -1;
-@@ -467,3 +470,4 @@ void os::Posix::print_uptime_info(outputStream* st) {
+   time_t currsec = time(nullptr);
+   struct utmpx* ent;
+@@ -580,6 +583,7 @@ void os::Posix::print_uptime_info(outputStream* st) {
+   if (bootsec != -1) {
      os::print_dhm(st, "OS uptime:", currsec-bootsec);
    }
 +#endif
  }
-@@ -1921,11 +1925,31 @@ int os::fork_and_exec(const char* cmd) {
+ 
+ static void print_rlimit(outputStream* st, const char* msg,
+@@ -1306,7 +1310,7 @@ static bool _use_clock_monotonic_condattr = false;
+ // Determine what POSIX API's are present and do appropriate
+ // configuration.
+ void os::Posix::init(void) {
+-#if defined(_ALLBSD_SOURCE)
++#if defined(_ALLBSD_SOURCE) && !defined(ANDROID)
+   clock_tics_per_sec = CLK_TCK;
+ #else
+   clock_tics_per_sec = checked_cast<int>(sysconf(_SC_CLK_TCK));
+@@ -2025,11 +2029,31 @@ int os::fork_and_exec(const char* cmd) {
    const char* argv[4] = {"sh", "-c", cmd, nullptr};
    pid_t pid = -1;
    char** env = os::get_environ();
@@ -804,7 +971,7 @@ index cf0f48974..04a5930b5 100644
      int status;
      // Wait for the child process to exit.  This returns immediately if
      // the child has already exited. */
-@@ -1950,9 +1974,11 @@ int os::fork_and_exec(const char* cmd) {
+@@ -2054,9 +2078,11 @@ int os::fork_and_exec(const char* cmd) {
        // Unknown exit code; pass it through
        return status;
      }
@@ -816,24 +983,40 @@ index cf0f48974..04a5930b5 100644
    }
  }
  
+diff --git a/src/hotspot/os_cpu/linux_aarch64/javaThread_linux_aarch64.hpp b/src/hotspot/os_cpu/linux_aarch64/javaThread_linux_aarch64.hpp
+index c6e012ecf..d4f956756 100644
+--- a/src/hotspot/os_cpu/linux_aarch64/javaThread_linux_aarch64.hpp
++++ b/src/hotspot/os_cpu/linux_aarch64/javaThread_linux_aarch64.hpp
+@@ -47,6 +47,8 @@
+   bool pd_get_top_frame(frame* fr_addr, void* ucontext, bool isInJava);
+ public:
+ 
+-  static Thread *aarch64_get_thread_helper();
++  static Thread *aarch64_get_thread_helper() {
++    return Thread::current();
++  }
+ 
+ #endif // OS_CPU_LINUX_AARCH64_JAVATHREAD_LINUX_AARCH64_HPP
 diff --git a/src/hotspot/os_cpu/linux_aarch64/threadLS_linux_aarch64.S b/src/hotspot/os_cpu/linux_aarch64/threadLS_linux_aarch64.S
-index ac60d6aa9..0645f0e00 100644
+index 451c13773..deab716bd 100644
 --- a/src/hotspot/os_cpu/linux_aarch64/threadLS_linux_aarch64.S
 +++ b/src/hotspot/os_cpu/linux_aarch64/threadLS_linux_aarch64.S
-@@ -19,5 +19,6 @@
+@@ -22,6 +22,7 @@
+ 
  #include "defs.S.inc"
  
 +#ifndef __ANDROID__
          // JavaThread::aarch64_get_thread_helper()
          //
          // Return the current thread pointer in x0.
-@@ -44,5 +45,6 @@ _ZN10JavaThread25aarch64_get_thread_helperEv:
+@@ -44,6 +45,7 @@ DECLARE_FUNC(_ZN10JavaThread25aarch64_get_thread_helperEv):
          ret
  
          .size _ZN10JavaThread25aarch64_get_thread_helperEv, .-_ZN10JavaThread25aarch64_get_thread_helperEv
 +#endif
  
  /* Emit .note.gnu.property section in case of PAC or BTI being enabled.
+  * For more details see "ELF for the Arm(R) 64-bit Architecture (AArch64)".
 diff --git a/src/hotspot/os_cpu/linux_arm/fpu_control.h b/src/hotspot/os_cpu/linux_arm/fpu_control.h
 new file mode 100644
 index 000000000..745243d62
@@ -900,7 +1083,7 @@ index 000000000..745243d62
 +#endif /* __SOFTFP__ */
 +#endif /* _FPU_CONTROL_H */
 diff --git a/src/hotspot/os_cpu/linux_arm/linux_arm_32.S b/src/hotspot/os_cpu/linux_arm/linux_arm_32.S
-index eb560d8f0..be8da136b 100644
+index a866858da..db3a44c71 100644
 --- a/src/hotspot/os_cpu/linux_arm/linux_arm_32.S
 +++ b/src/hotspot/os_cpu/linux_arm/linux_arm_32.S
 @@ -66,7 +66,7 @@ dw_f2b_loop_32:
@@ -1024,10 +1207,10 @@ index eb560d8f0..be8da136b 100644
          cmp     r2, #16
          blt	cl_b2f_copy_8
 diff --git a/src/hotspot/os_cpu/linux_arm/os_linux_arm.cpp b/src/hotspot/os_cpu/linux_arm/os_linux_arm.cpp
-index d4c9bb304..3123efef2 100644
+index 677e90883..272fb7150 100644
 --- a/src/hotspot/os_cpu/linux_arm/os_linux_arm.cpp
 +++ b/src/hotspot/os_cpu/linux_arm/os_linux_arm.cpp
-@@ -72,7 +72,11 @@
+@@ -70,7 +70,11 @@
  # include <pwd.h>
  # include <poll.h>
  # include <ucontext.h>
@@ -1039,7 +1222,7 @@ index d4c9bb304..3123efef2 100644
  # include <asm/ptrace.h>
  
  #define SPELL_REG_SP  "sp"
-@@ -90,8 +94,14 @@ enum {
+@@ -88,8 +92,14 @@ enum {
  #endif
  
  address os::current_stack_pointer() {
@@ -1054,7 +1237,7 @@ index d4c9bb304..3123efef2 100644
  }
  
  char* os::non_memory_address_word() {
-@@ -415,8 +425,8 @@ void os::setup_fpu() {
+@@ -449,8 +459,8 @@ void os::setup_fpu() {
  #if !defined(__SOFTFP__) && defined(__VFP_FP__)
    // Turn on IEEE-754 compliant VFP mode
    __asm__ volatile (
@@ -1181,10 +1364,10 @@ index 000000000..605302c09
 +
 +#endif	/* fpu_control.h */
 diff --git a/src/hotspot/os_cpu/linux_x86/os_linux_x86.cpp b/src/hotspot/os_cpu/linux_x86/os_linux_x86.cpp
-index 90c7d3c93..0a10fba48 100644
+index 5a84cfef7..85a18daf9 100644
 --- a/src/hotspot/os_cpu/linux_x86/os_linux_x86.cpp
 +++ b/src/hotspot/os_cpu/linux_x86/os_linux_x86.cpp
-@@ -74,8 +74,10 @@
+@@ -73,8 +73,10 @@
  # include <pwd.h>
  # include <poll.h>
  # include <ucontext.h>
@@ -1197,7 +1380,7 @@ index 90c7d3c93..0a10fba48 100644
  
  #ifdef AMD64
 diff --git a/src/hotspot/share/utilities/elfFile.hpp b/src/hotspot/share/utilities/elfFile.hpp
-index 32ce08821..7103f3736 100644
+index 0caafc764..04a9101a7 100644
 --- a/src/hotspot/share/utilities/elfFile.hpp
 +++ b/src/hotspot/share/utilities/elfFile.hpp
 @@ -47,8 +47,10 @@ typedef Elf64_Phdr      Elf_Phdr;
@@ -1665,10 +1848,10 @@ index 000000000..7018b6ce2
 +
 +#endif // __ANDROID__
 diff --git a/src/java.base/unix/classes/sun/net/dns/ResolverConfigurationImpl.java b/src/java.base/unix/classes/sun/net/dns/ResolverConfigurationImpl.java
-index 6074d323f..8b337d6e3 100644
+index 2f633ad71..513c70f8b 100644
 --- a/src/java.base/unix/classes/sun/net/dns/ResolverConfigurationImpl.java
 +++ b/src/java.base/unix/classes/sun/net/dns/ResolverConfigurationImpl.java
-@@ -63,8 +63,9 @@ public final class ResolverConfigurationImpl
+@@ -63,8 +63,9 @@ private ArrayList<String> resolvconf(String keyword,
          ArrayList<String> ll = new ArrayList<>();
  
          try {
@@ -1680,7 +1863,7 @@ index 6074d323f..8b337d6e3 100644
              while ((line = in.readLine()) != null) {
                  int maxvalues = maxperkeyword;
 diff --git a/src/java.base/unix/native/libjava/java_props_md.c b/src/java.base/unix/native/libjava/java_props_md.c
-index 230de04c0..8e858b736 100644
+index 30d0ca676..8d7ddf117 100644
 --- a/src/java.base/unix/native/libjava/java_props_md.c
 +++ b/src/java.base/unix/native/libjava/java_props_md.c
 @@ -46,6 +46,100 @@
@@ -1785,7 +1968,7 @@ index 230de04c0..8e858b736 100644
  #if !defined(P_tmpdir)
  #include <paths.h>
 diff --git a/src/java.base/unix/native/libjava/jni_util_md.c b/src/java.base/unix/native/libjava/jni_util_md.c
-index 460503cd7..193480e73 100644
+index 7195b3def..460174f9d 100644
 --- a/src/java.base/unix/native/libjava/jni_util_md.c
 +++ b/src/java.base/unix/native/libjava/jni_util_md.c
 @@ -31,7 +31,7 @@
@@ -2010,10 +2193,10 @@ index 000000000..388016eb3
 +
 +#endif
 diff --git a/src/java.base/unix/native/libjli/java_md.c b/src/java.base/unix/native/libjli/java_md.c
-index 21ef40688..b8c2520d2 100644
+index 0a61971b0..e6ce584ab 100644
 --- a/src/java.base/unix/native/libjli/java_md.c
 +++ b/src/java.base/unix/native/libjli/java_md.c
-@@ -584,7 +584,58 @@ const char*
+@@ -576,7 +576,58 @@ const char*
  SetExecname(char **argv)
  {
      char* exec_path = NULL;
@@ -2073,7 +2256,7 @@ index 21ef40688..b8c2520d2 100644
      {
          const char* self = "/proc/self/exe";
          char buf[PATH_MAX+1];
-@@ -594,10 +645,6 @@ SetExecname(char **argv)
+@@ -586,10 +637,6 @@ SetExecname(char **argv)
              exec_path = JLI_StringDup(buf);
          }
      }
@@ -2084,11 +2267,31 @@ index 21ef40688..b8c2520d2 100644
  #endif
  
      if (exec_path == NULL) {
+diff --git a/src/java.base/unix/native/libnet/net_util_md.c b/src/java.base/unix/native/libnet/net_util_md.c
+index 7f3abf89d..2dfba2245 100644
+--- a/src/java.base/unix/native/libnet/net_util_md.c
++++ b/src/java.base/unix/native/libnet/net_util_md.c
+@@ -111,6 +111,7 @@ jint  IPv6_supported()
+     SOCKETADDRESS sa;
+     socklen_t sa_len = sizeof(SOCKETADDRESS);
+ 
++#ifndef __ANDROID__  // ANDROID: skip check, see libcore commit ae218d9b
+     fd = socket(AF_INET6, SOCK_STREAM, 0) ;
+     if (fd < 0) {
+         /*
+@@ -141,6 +142,7 @@ jint  IPv6_supported()
+         }
+     }
+ #endif
++#endif  // !defined __ANDROID__
+ 
+     /*
+      *  OK we may have the stack available in the kernel,
 diff --git a/src/java.base/unix/native/libnet/net_util_md.h b/src/java.base/unix/native/libnet/net_util_md.h
-index 902cf9673..3b8acd66b 100644
+index 902cf9673..9ade1d573 100644
 --- a/src/java.base/unix/native/libnet/net_util_md.h
 +++ b/src/java.base/unix/native/libnet/net_util_md.h
-@@ -26,6 +26,9 @@
+@@ -26,10 +26,17 @@
  #ifndef NET_UTILS_MD_H
  #define NET_UTILS_MD_H
  
@@ -2098,19 +2301,28 @@ index 902cf9673..3b8acd66b 100644
  #include <netdb.h>
  #include <poll.h>
  #include <sys/socket.h>
+ 
++#ifdef __ANDROID__
++#include <netinet/in.h>
++#endif
++
+ /************************************************************************
+  * Macros and constants
+  */
 diff --git a/src/java.base/unix/native/libnio/fs/UnixNativeDispatcher.c b/src/java.base/unix/native/libnio/fs/UnixNativeDispatcher.c
-index 9371bc001..ab7dd0fc0 100644
+index 6204f73cb..80300916f 100644
 --- a/src/java.base/unix/native/libnio/fs/UnixNativeDispatcher.c
 +++ b/src/java.base/unix/native/libnio/fs/UnixNativeDispatcher.c
-@@ -80,5 +80,5 @@
+@@ -70,7 +70,7 @@
+ // by defining binary compatible statx structs in this file and
  // not relying on included headers.
-
+ 
 -#ifndef __GLIBC__
 +#if !defined(__GLIBC__) && !defined(__ANDROID__)
  // Alpine doesn't know these types, define them
  typedef unsigned int       __uint32_t;
-@@ -149,7 +150,42 @@ static fstatat64_func* my_fstatat64_func = NULL;
- #if defined(__linux__)
+ typedef unsigned short     __uint16_t;
+@@ -223,6 +223,41 @@ static fdopendir_func* my_fdopendir_func = NULL;
  static statx_func* my_statx_func = NULL;
  #endif
  
@@ -2152,15 +2364,28 @@ index 9371bc001..ab7dd0fc0 100644
  /**
   * fstatat missing from glibc on Linux.
   */
-@@ -857,4 +857,5 @@
+@@ -381,7 +416,7 @@ Java_sun_nio_fs_UnixNativeDispatcher_init(JNIEnv* env, jclass this)
+ #ifdef _DARWIN_FEATURE_64_BIT_INODE
+     capabilities |= sun_nio_fs_UnixNativeDispatcher_SUPPORTS_BIRTHTIME;
+ #endif
+-#if defined(__linux__)
++#if defined(__linux__) && !defined(__ANDROID__)
+     my_statx_func = (statx_func*) dlsym(RTLD_DEFAULT, "statx");
+     if (my_statx_func != NULL) {
+         capabilities |= sun_nio_fs_UnixNativeDispatcher_SUPPORTS_BIRTHTIME;
+@@ -881,8 +916,9 @@ Java_sun_nio_fs_UnixNativeDispatcher_futimens0(JNIEnv* env, jclass this, jint fi
+ {
+     struct timespec times[2];
      int err = 0;
 +    struct timespec times2[2];
  
 -    times[0].tv_sec = accessTime / 1000000000;
 +    times[0].tv_sec = times2[0].tv_sec = accessTime / 1000000000;
      times[0].tv_nsec = accessTime % 1000000000;
+ 
+     times[1].tv_sec = modificationTime / 1000000000;
 diff --git a/src/java.desktop/unix/native/libawt/awt/awt_LoadLibrary.c b/src/java.desktop/unix/native/libawt/awt/awt_LoadLibrary.c
-index b2dedca35..c01ccfb8d 100644
+index 356b52dfb..a41cb344b 100644
 --- a/src/java.desktop/unix/native/libawt/awt/awt_LoadLibrary.c
 +++ b/src/java.desktop/unix/native/libawt/awt/awt_LoadLibrary.c
 @@ -30,6 +30,7 @@
@@ -2171,7 +2396,7 @@ index b2dedca35..c01ccfb8d 100644
  #include "gdefs.h"
  
  #include <sys/param.h>
-@@ -98,6 +99,30 @@ JNIEXPORT jboolean JNICALL AWTIsHeadless() {
+@@ -95,6 +96,30 @@ JNIEXPORT jboolean JNICALL AWTIsHeadless() {
    #define HEADLESS_PATH "/libawt_headless.so"
  #endif
  
@@ -2202,7 +2427,8 @@ index b2dedca35..c01ccfb8d 100644
  jint
  AWT_OnLoad(JavaVM *vm, void *reserved)
  {
-@@ -119,6 +144,6 @@ AWT_OnLoad(JavaVM *vm, void *reserved)
+@@ -135,7 +160,7 @@ AWT_OnLoad(JavaVM *vm, void *reserved)
+         /* Get address of this library and the directory containing it. */
          dladdr((void *)AWT_OnLoad, &dlinfo);
          if (realpath((char *)dlinfo.dli_fname, buf) == NULL) {
 -            perror((char *)dlinfo.dli_fname);
@@ -2226,8 +2452,44 @@ index 490eea9a5..27ee1c23e 100644
      if ( codeset == NULL || codeset[0] == 0 ) {
          UTF_DEBUG(("NO codeset returned by nl_langinfo(CODESET)\n"));
          return;
+diff --git a/src/jdk.hotspot.agent/linux/native/libsaproc/elfmacros.h b/src/jdk.hotspot.agent/linux/native/libsaproc/elfmacros.h
+index 2dc0b611c..78508bc7e 100644
+--- a/src/jdk.hotspot.agent/linux/native/libsaproc/elfmacros.h
++++ b/src/jdk.hotspot.agent/linux/native/libsaproc/elfmacros.h
+@@ -35,7 +35,9 @@
+ #define ELF_ADDR        Elf64_Addr
+ #define ELF_AUXV        Elf64_auxv_t
+ 
++#ifndef ANDROID
+ #define ELF_ST_TYPE     ELF64_ST_TYPE
++#endif
+ 
+ #else
+ 
+diff --git a/src/jdk.hotspot.agent/linux/native/libsaproc/ps_core.c b/src/jdk.hotspot.agent/linux/native/libsaproc/ps_core.c
+index 808ef42e0..f332041e4 100644
+--- a/src/jdk.hotspot.agent/linux/native/libsaproc/ps_core.c
++++ b/src/jdk.hotspot.agent/linux/native/libsaproc/ps_core.c
+@@ -185,6 +185,9 @@ static ps_prochandle_ops core_ops = {
+ 
+ // read regs and create thread from NT_PRSTATUS entries from core file
+ static bool core_handle_prstatus(struct ps_prochandle* ph, const char* buf, size_t nbytes) {
++#ifdef __ANDROID__
++    return false;
++#else
+    // we have to read prstatus_t from buf
+    // assert(nbytes == sizeof(prstaus_t), "size mismatch on prstatus_t");
+    prstatus_t* prstat = (prstatus_t*) buf;
+@@ -246,6 +249,7 @@ static bool core_handle_prstatus(struct ps_prochandle* ph, const char* buf, size
+    }
+ 
+    return true;
++#endif // __ANDROID__
+ }
+ 
+ #define ROUNDUP(x, y)  ((((x)+((y)-1))/(y))*(y))
 diff --git a/src/jdk.jdwp.agent/share/native/libjdwp/utf_util.c b/src/jdk.jdwp.agent/share/native/libjdwp/utf_util.c
-index f5573930d..b64e30046 100644
+index 6bae02fce..9cf2a7ab4 100644
 --- a/src/jdk.jdwp.agent/share/native/libjdwp/utf_util.c
 +++ b/src/jdk.jdwp.agent/share/native/libjdwp/utf_util.c
 @@ -483,7 +483,11 @@ static int iconvConvert(conv_direction drn, char *bytes, size_t len, char *outpu
@@ -2242,233 +2504,3 @@ index f5573930d..b64e30046 100644
          }
  
          if (codeset == NULL) {
-diff --git a/src/hotspot/os_cpu/linux_aarch64/javaThread_linux_aarch64.hpp b/src/hotspot/os_cpu/linux_aarch64/javaThread_linux_aarch64.hpp
-index c6e012ecf..d4f956756 100644
---- a/src/hotspot/os_cpu/linux_aarch64/javaThread_linux_aarch64.hpp
-+++ b/src/hotspot/os_cpu/linux_aarch64/javaThread_linux_aarch64.hpp
-@@ -47,6 +47,8 @@ private:
-   bool pd_get_top_frame(frame* fr_addr, void* ucontext, bool isInJava);
- public:
- 
--  static Thread *aarch64_get_thread_helper();
-+  static Thread *aarch64_get_thread_helper() {
-+    return Thread::current();
-+  }
- 
- #endif // OS_CPU_LINUX_AARCH64_JAVATHREAD_LINUX_AARCH64_HPP
-
-diff --git a/src/java.base/unix/native/libnet/net_util_md.c b/src/java.base/unix/native/libnet/net_util_md.c
-index 4ec11a136..01b85db4d 100644
---- a/src/java.base/unix/native/libnet/net_util_md.c
-+++ b/src/java.base/unix/native/libnet/net_util_md.c
-@@ -129,6 +129,7 @@ jint  IPv6_supported()
-     SOCKETADDRESS sa;
-     socklen_t sa_len = sizeof(SOCKETADDRESS);
- 
-+#ifndef __ANDROID__  // ANDROID: skip check, see libcore commit ae218d9b
-     fd = socket(AF_INET6, SOCK_STREAM, 0) ;
-     if (fd < 0) {
-         /*
-@@ -172,6 +173,7 @@ jint  IPv6_supported()
-         }
-     }
- #endif
-+#endif  // !defined __ANDROID__
- 
-     /*
-      *  OK we may have the stack available in the kernel,
-diff --git a/make/autoconf/flags-cflags.m4 b/make/autoconf/flags-cflags.m4
-index c0626e8f9a45..3cd0550eb314 100644
---- a/make/autoconf/flags-cflags.m4
-+++ b/make/autoconf/flags-cflags.m4
-@@ -58,13 +58,7 @@ AC_DEFUN([FLAGS_SETUP_SHARED_LIBS],
-       fi
-       SET_SHARED_LIBRARY_NAME='-Wl,-soname=[$]1'
- 
--      # arm specific settings
--      if test "x$OPENJDK_TARGET_CPU" = "xarm"; then
--        # '-Wl,-z,origin' isn't used on arm.
--        SET_SHARED_LIBRARY_ORIGIN='-Wl,-rpath,\$$$$ORIGIN[$]1'
--      else
--        SET_SHARED_LIBRARY_ORIGIN="-Wl,-z,origin $SET_EXECUTABLE_ORIGIN"
--      fi
-+      SET_SHARED_LIBRARY_ORIGIN="-Wl,-z,origin $SET_EXECUTABLE_ORIGIN"
-     fi
- 
-   elif test "x$TOOLCHAIN_TYPE" = xmicrosoft; then
-     SHARED_LIBRARY_FLAGS="-dll"
-diff --git a/make/autoconf/toolchain.m4 b/make/autoconf/toolchain.m4
-index 7a24815..d20a9ff 100644
---- a/make/autoconf/toolchain.m4
-+++ b/make/autoconf/toolchain.m4
-@@ -37,6 +37,6 @@
- # All valid toolchains, regardless of platform (used by help.m4)
--VALID_TOOLCHAINS_all="gcc clang microsoft"
-+VALID_TOOLCHAINS_all="clang gcc microsoft"
- 
- # These toolchains are valid on different platforms
--VALID_TOOLCHAINS_linux="gcc clang"
-+VALID_TOOLCHAINS_linux="clang gcc"
- VALID_TOOLCHAINS_macosx="clang"
-@@ -932,8 +932,8 @@ AC_DEFUN_ONCE([TOOLCHAIN_SETUP_BUILD_COMPILERS],
-         UTIL_REQUIRE_PROGS(BUILD_CC, clang)
-         UTIL_REQUIRE_PROGS(BUILD_CXX, clang++)
-       else
--        UTIL_REQUIRE_PROGS(BUILD_CC, cc gcc)
--        UTIL_REQUIRE_PROGS(BUILD_CXX, CC g++)
-+        UTIL_REQUIRE_PROGS(BUILD_CC, clang gcc)
-+        UTIL_REQUIRE_PROGS(BUILD_CXX, clang++ g++)
-       fi
-       UTIL_LOOKUP_PROGS(BUILD_NM, nm gcc-nm)
-       UTIL_LOOKUP_PROGS(BUILD_AR, ar gcc-ar lib)
-diff --git a/make/autoconf/libraries.m4 b/make/autoconf/libraries.m4
-index a1fc81564..fc0356e92 100644
---- a/make/autoconf/libraries.m4
-+++ b/make/autoconf/libraries.m4
-@@ -74,12 +74,7 @@ AC_DEFUN_ONCE([LIB_DETERMINE_DEPENDENCIES],
-     NEEDS_LIB_FREETYPE=true
-   fi
- 
--  # Check if alsa is needed
--  if test "x$OPENJDK_TARGET_OS" = xlinux; then
--    NEEDS_LIB_ALSA=true
--  else
--    NEEDS_LIB_ALSA=false
--  fi
-+  NEEDS_LIB_ALSA=false
- 
-   # Check if ffi is needed
-   if HOTSPOT_CHECK_JVM_VARIANT(zero) || test "x$ENABLE_FALLBACK_LINKER" = "xtrue"; then
-diff --git a/make/data/hotspot-symbols/version-script-clang.txt b/make/data/hotspot-symbols/version-script-clang.txt
-index 351d64f..08ab416 100644
---- a/make/data/hotspot-symbols/version-script-clang.txt
-+++ b/make/data/hotspot-symbols/version-script-clang.txt
-@@ -3,6 +3,5 @@ SUNWprivate_1.1 {
-     *;
- 
-   local:
--    _fini;
--    _init;
-+    *;
- };
-diff --git a/make/hotspot/lib/JvmFlags.gmk b/make/hotspot/lib/JvmFlags.gmk
-index e5929ab..08597d5 100644
---- a/make/hotspot/lib/JvmFlags.gmk
-+++ b/make/hotspot/lib/JvmFlags.gmk
-@@ -51,6 +51,12 @@ JVM_CFLAGS_INCLUDES += \
-     -I$(TOPDIR)/src/java.base/share/native/libjimage \
-     #
- 
-+ifeq ($(call isTargetOs, android ios), true)
-+  JVM_CFLAGS_INCLUDES += \
-+    -I$(TOPDIR)/src/hotspot/os/linux \
-+    #
-+endif
-+
- # INCLUDE_SUFFIX_* is only meant for including the proper
- # platform files. Don't use it to guard code. Use the value of
- # HOTSPOT_TARGET_CPU_DEFINE etc. instead.
-diff --git a/src/hotspot/os/posix/os_posix.cpp b/src/hotspot/os/posix/os_posix.cpp
-index 61214a4..87e3114 100644
---- a/src/hotspot/os/posix/os_posix.cpp
-+++ b/src/hotspot/os/posix/os_posix.cpp
-@@ -1277,7 +1277,7 @@ static bool _use_clock_monotonic_condattr = false;
- // Determine what POSIX API's are present and do appropriate
- // configuration.
- void os::Posix::init(void) {
--#if defined(_ALLBSD_SOURCE)
-+#if defined(_ALLBSD_SOURCE) && !defined(ANDROID)
-   clock_tics_per_sec = CLK_TCK;
- #else
-   clock_tics_per_sec = checked_cast<int>(sysconf(_SC_CLK_TCK));
-diff --git a/src/java.base/unix/native/libnet/net_util_md.h b/src/java.base/unix/native/libnet/net_util_md.h
-index 902cf96..a3f24b4 100644
---- a/src/java.base/unix/native/libnet/net_util_md.h
-+++ b/src/java.base/unix/native/libnet/net_util_md.h
-@@ -30,6 +30,10 @@
- #include <poll.h>
- #include <sys/socket.h>
- 
-+#ifdef __ANDROID__
-+#include <netinet/in.h>
-+#endif
-+
- /************************************************************************
-  * Macros and constants
-  */
-diff --git a/src/jdk.hotspot.agent/linux/native/libsaproc/elfmacros.h b/src/jdk.hotspot.agent/linux/native/libsaproc/elfmacros.h
-index 2dc0b61..78508bc 100644
---- a/src/jdk.hotspot.agent/linux/native/libsaproc/elfmacros.h
-+++ b/src/jdk.hotspot.agent/linux/native/libsaproc/elfmacros.h
-@@ -35,7 +35,9 @@
- #define ELF_ADDR        Elf64_Addr
- #define ELF_AUXV        Elf64_auxv_t
- 
-+#ifndef ANDROID
- #define ELF_ST_TYPE     ELF64_ST_TYPE
-+#endif
- 
- #else
- 
-diff --git a/src/jdk.hotspot.agent/linux/native/libsaproc/ps_core.c b/src/jdk.hotspot.agent/linux/native/libsaproc/ps_core.c
-index b1b69c8..972f9e3 100644
---- a/src/jdk.hotspot.agent/linux/native/libsaproc/ps_core.c
-+++ b/src/jdk.hotspot.agent/linux/native/libsaproc/ps_core.c
-@@ -184,6 +184,9 @@ static ps_prochandle_ops core_ops = {
- 
- // read regs and create thread from NT_PRSTATUS entries from core file
- static bool core_handle_prstatus(struct ps_prochandle* ph, const char* buf, size_t nbytes) {
-+#ifdef __ANDROID__
-+    return false;
-+#else
-    // we have to read prstatus_t from buf
-    // assert(nbytes == sizeof(prstaus_t), "size mismatch on prstatus_t");
-    prstatus_t* prstat = (prstatus_t*) buf;
-@@ -243,6 +246,7 @@ static bool core_handle_prstatus(struct ps_prochandle* ph, const char* buf, size
-    }
- 
-    return true;
-+#endif // __ANDROID__
- }
- 
- #define ROUNDUP(x, y)  ((((x)+((y)-1))/(y))*(y))
-diff --git a/make/data/hotspot-symbols/version-script-gcc.txt b/make/data/hotspot-symbols/version-script-gcc.txt
---- a/make/data/hotspot-symbols/version-script-gcc.txt
-+++ b/make/data/hotspot-symbols/version-script-gcc.txt
-@@ -2,10 +2,4 @@ SUNWprivate_1.1 {
-   global:
-     *;
- 
--  local:
--    __bss_start;
--    _edata;
--    _end;
--    _fini;
--    _init;
- };
-diff --git a/make/conf/branding.conf b/make/conf/branding.conf
-index 912e4f622..27fd26607 100644
---- a/make/conf/branding.conf
-+++ b/make/conf/branding.conf
-@@ -25,7 +25,7 @@
- 
- LAUNCHER_NAME=openjdk
- PRODUCT_NAME=OpenJDK
--PRODUCT_SUFFIX="Runtime Environment"
-+PRODUCT_SUFFIX="Android Runtime Environment"
- JDK_RC_PLATFORM_NAME=Platform
- COMPANY_NAME=N/A
- HOTSPOT_VM_DISTRO="OpenJDK"
-diff --git a/src/java.base/unix/native/libnio/fs/UnixNativeDispatcher.c b/src/java.base/unix/native/libnio/fs/UnixNativeDispatcher.c
-index 5f81241b7..cff91f6dd 100644
---- a/src/java.base/unix/native/libnio/fs/UnixNativeDispatcher.c
-+++ b/src/java.base/unix/native/libnio/fs/UnixNativeDispatcher.c
-@@ -416,7 +416,7 @@ Java_sun_nio_fs_UnixNativeDispatcher_init(JNIEnv* env, jclass this)
- #ifdef _DARWIN_FEATURE_64_BIT_INODE
-     capabilities |= sun_nio_fs_UnixNativeDispatcher_SUPPORTS_BIRTHTIME;
- #endif
--#if defined(__linux__)
-+#if defined(__linux__) && !defined(__ANDROID__)
-     my_statx_func = (statx_func*) dlsym(RTLD_DEFAULT, "statx");
-     if (my_statx_func != NULL) {
-         capabilities |= sun_nio_fs_UnixNativeDispatcher_SUPPORTS_BIRTHTIME;
