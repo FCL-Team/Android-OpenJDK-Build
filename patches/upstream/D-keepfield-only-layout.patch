@@ -1,0 +1,50 @@
+diff --git a/src/hotspot/share/oops/instanceKlass.cpp b/src/hotspot/share/oops/instanceKlass.cpp
+index 823491d3e..fe5f04b66 100644
+--- a/src/hotspot/share/oops/instanceKlass.cpp
++++ b/src/hotspot/share/oops/instanceKlass.cpp
+@@ -506,6 +506,7 @@ InstanceKlass::InstanceKlass(const ClassFileParser& parser, KlassKind kind, Refe
+   _itable_len(parser.itable_size()),
+   _nest_host_index(0),
+   _init_state(allocated),
++  _init_monitor(nullptr),
+   _reference_type(reference_type),
+   _init_thread(nullptr)
+ {
+@@ -2640,6 +2641,7 @@ void InstanceKlass::remove_unshareable_info() {
+   _nest_host = nullptr;
+   init_shared_package_entry();
+   _dep_context_last_cleaned = 0;
++  _init_monitor = nullptr;
+ 
+   remove_unshareable_flags();
+ }
+@@ -2741,6 +2743,9 @@ void InstanceKlass::restore_unshareable_info(ClassLoaderData* loader_data, Handl
+   if (DiagnoseSyncOnValueBasedClasses && has_value_based_class_annotation()) {
+     set_is_value_based();
+   }
++
++  // 占位字段：只恢复布局，不再分配 Monitor
++  _init_monitor = nullptr;
+ }
+ 
+ // Check if a class or any of its supertypes has a version older than 50.
+diff --git a/src/hotspot/share/oops/instanceKlass.hpp b/src/hotspot/share/oops/instanceKlass.hpp
+index 08fc2b49c..b54b082aa 100644
+--- a/src/hotspot/share/oops/instanceKlass.hpp
++++ b/src/hotspot/share/oops/instanceKlass.hpp
+@@ -230,6 +230,7 @@ class InstanceKlass: public Klass {
+   // Place the _init_state here to utilize the unused 2-byte after
+   // _idnum_allocated_count.
+   volatile ClassState _init_state;          // state of class
++  Monitor* _init_monitor;                   // mutual exclusion to _init_state and _init_thread.
+ 
+   u1              _reference_type;                // reference type
+ 
+@@ -498,6 +499,7 @@ public:
+                                        TRAPS);
+ 
+   JavaThread* init_thread()  { return Atomic::load(&_init_thread); }
++  Monitor* init_monitor() const { return _init_monitor; }
+   const char* init_thread_name() {
+     return init_thread()->name_raw();
+   }

@@ -58,6 +58,13 @@ cd openjdk
 # against, and git apply rejects whole files over minor context offsets
 # while patch --fuzz absorbs them.
 git reset --hard && git clean -df src/ > /dev/null
+
+# 和 C2 组的唯一差别：只把 _init_monitor 字段声明和初始化放回去（布局 +8 字节），
+# 不创建 Monitor、不析构。用来区分「InstanceKlass 布局位移」和「每加载一个类
+# 多分配一个 Monitor 改变了分配时序」这两个变量 —— C2 把两者绑在一起了。
+patch -p1 --fuzz=6 --no-backup-if-mismatch < ../patches/upstream/B1-8333542.patch
+patch -p1 --fuzz=6 --no-backup-if-mismatch < ../patches/upstream/D-keepfield-only-layout.patch
+
 patch -p1 --fuzz=6 --no-backup-if-mismatch < ../patches/jdk21u_android.diff
 # 21.0.2 起 UnixNativeDispatcher.c 引入 statx，bionic 上要跳过 libc 类型定义并补 getgr*_r
 patch -p1 --fuzz=6 --no-backup-if-mismatch < ../patches/jdk21u_android_21.0.12.diff
