@@ -58,6 +58,12 @@ cd openjdk
 # against, and git apply rejects whole files over minor context offsets
 # while patch --fuzz absorbs them.
 git reset --hard && git clean -df src/ > /dev/null
+
+# 21.0.5 完整版 + 恢复 InstanceKlass::_init_monitor 字段及其生命周期。
+# 21.0.4 + 8333542 已实测崩溃，同样的 21.0.4 + 8333542 + 这 14 行不崩，
+# 这里验证同一修法在 21.0.5 完整版本上是否成立。
+patch -p1 --fuzz=6 --no-backup-if-mismatch < ../patches/upstream/C2-keepfield.patch
+
 patch -p1 --fuzz=6 --no-backup-if-mismatch < ../patches/jdk21u_android.diff
 # 21.0.2 起 UnixNativeDispatcher.c 引入 statx，bionic 上要跳过 libc 类型定义并补 getgr*_r
 patch -p1 --fuzz=6 --no-backup-if-mismatch < ../patches/jdk21u_android_21.0.12.diff
