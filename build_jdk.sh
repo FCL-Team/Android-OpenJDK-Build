@@ -66,6 +66,12 @@ git reset --hard && git clean -df src/ > /dev/null
 # 8335409（B2）修的是 8329665 引入的资源区问题，与本次改动无依赖，故未纳入。
 patch -p1 --fuzz=6 --no-backup-if-mismatch < ../patches/upstream/B1-8333542.patch
 
+# E 组：在 B 的基础上把 being_linked 状态机放回去，但等待和唤醒全部复用 mirror 上的
+# init_lock，不新增任何 Monitor 分配。用来把「删掉 being_linked」从 8333542 的其余
+# 改动里单独摘出来 —— C2/D 已经证明单独一次 Monitor 分配就能翻转结果，所以这个
+# 变体必须保持零新增分配才有区分度。
+patch -p1 --fuzz=6 --no-backup-if-mismatch < ../patches/upstream/E-beinglinked.patch
+
 patch -p1 --fuzz=6 --no-backup-if-mismatch < ../patches/jdk21u_android.diff
 # 21.0.2 起 UnixNativeDispatcher.c 引入 statx，bionic 上要跳过 libc 类型定义并补 getgr*_r
 patch -p1 --fuzz=6 --no-backup-if-mismatch < ../patches/jdk21u_android_21.0.12.diff

@@ -1,0 +1,253 @@
+diff --git a/src/hotspot/share/oops/instanceKlass.hpp b/src/hotspot/share/oops/instanceKlass.hpp
+--- a/src/hotspot/share/oops/instanceKlass.hpp
++++ b/src/hotspot/share/oops/instanceKlass.hpp
+@@ -149,6 +149,7 @@
+   enum ClassState : u1 {
+     allocated,                          // allocated (but not yet linked)
+     loaded,                             // loaded and inserted in class hierarchy (but not linked yet)
++    being_linked,                       // currently running verifier and rewriter
+     linked,                             // successfully linked/verified (but not initialized yet)
+     being_initialized,                  // currently running class initializer
+     fully_initialized,                  // initialized (successful final state)
+@@ -506,6 +507,7 @@
+   // initialization state
+   bool is_loaded() const                   { return _init_state >= loaded; }
+   bool is_linked() const                   { return _init_state >= linked; }
++  bool is_being_linked() const             { return _init_state == being_linked; }
+   bool is_initialized() const              { return _init_state == fully_initialized; }
+   bool is_not_initialized() const          { return _init_state <  being_initialized; }
+   bool is_being_initialized() const        { return _init_state == being_initialized; }
+@@ -1100,6 +1102,8 @@
+   void fence_and_clear_init_lock();
+ 
+   bool link_class_impl                           (TRAPS);
++  // link 主体，调用者需持有 init_lock 并已把状态置为 being_linked
++  bool link_class_impl_locked                    (TRAPS);
+   bool verify_code                               (TRAPS);
+   void initialize_impl                           (TRAPS);
+   void initialize_super_interfaces               (TRAPS);
+diff --git a/src/hotspot/share/oops/instanceKlass.cpp b/src/hotspot/share/oops/instanceKlass.cpp
+--- a/src/hotspot/share/oops/instanceKlass.cpp
++++ b/src/hotspot/share/oops/instanceKlass.cpp
+@@ -864,82 +864,128 @@
+     HandleMark hm(THREAD);
+     Handle h_init_lock(THREAD, init_lock());
+     ObjectLocker ol(h_init_lock, jt);
+-    // rewritten will have been set if loader constraint error found
+-    // on an earlier link attempt
+-    // don't verify or rewrite if already rewritten
++
++    // 同一时间只允许一个线程 link 这个类。等待与占位都在这把锁上完成，
++    // 不再需要 _init_monitor。
++    bool debug_logging_enabled = log_is_enabled(Debug, class, init);
++    while (is_being_linked() && !is_reentrant_initialization(jt)) {
++      if (debug_logging_enabled) {
++        ResourceMark rm(jt);
++        log_debug(class, init)("Thread \"%s\" waiting for linking of %s by thread \"%s\"",
++                               jt->name(), external_name(), init_thread_name());
++      }
++      ol.wait_uninterruptibly(jt);
++    }
++
++    // 本线程递归链接这个类，直接返回，状态和唤醒由外层负责
++    if (is_being_linked() && is_reentrant_initialization(jt)) {
++      return true;
++    }
++
++    if (!is_linked()) {
++      if (debug_logging_enabled) {
++        ResourceMark rm(jt);
++        log_debug(class, init)("Thread \"%s\" linking %s", jt->name(), external_name());
++      }
++      set_init_state(being_linked);
++      set_init_thread(jt);
++    }
++
++    bool ok = link_class_impl_locked(THREAD);
++
++    // 无论成功失败，都要清掉 _init_thread 并唤醒在等 being_linked 的线程
++    if (!is_linked()) {
++      set_init_thread(nullptr);
++      if (ok) {
++        if (UseVtableBasedCHA && Universe::is_fully_initialized()) {
++          DeoptimizationScope deopt_scope;
++          {
++            // Now mark all code that assumes the class is not linked.
++            // Set state under the Compile_lock also.
++            MutexLocker ml(THREAD, Compile_lock);
++
++            set_init_state(linked);
++            CodeCache::mark_dependents_on(&deopt_scope, this);
++          }
++          // Perform the deopt handshake outside Compile_lock.
++          deopt_scope.deoptimize_marked();
++        } else {
++          set_init_state(linked);
++        }
++      } else {
++        // 回到 loaded，允许后续重试 link
++        set_init_state(loaded);
++      }
++      // 异常挂起时 notify_all 会直接返回，这里只保证正常路径一定能唤醒等待者
++      ol.notify_all(CHECK_false);
++    }
++
++    if (ok && is_linked() && JvmtiExport::should_post_class_prepare()) {
++      JvmtiExport::post_class_prepare(THREAD, this);
++    }
++    return is_linked();
++  }
++}
++
++// link 主体：验证、重写、初始化 vtable/itable。
++// 调用者必须持有 init_lock，且已把状态置为 being_linked 或 linked。
++bool InstanceKlass::link_class_impl_locked(TRAPS) {
++  // rewritten will have been set if loader constraint error found
++  // on an earlier link attempt
++  // don't verify or rewrite if already rewritten
++  //
++  if (!is_linked()) {
++    if (!is_rewritten()) {
++      if (is_shared()) {
++        assert(!verified_at_dump_time(), "must be");
++      }
++      {
++        bool verify_ok = verify_code(THREAD);
++        if (!verify_ok) {
++          return false;
++        }
++      }
++
++      // Just in case a side-effect of verify linked this class already
++      // (which can sometimes happen since the verifier loads classes
++      // using custom class loaders, which are free to initialize things)
++      if (is_linked()) {
++        return true;
++      }
++
++      // also sets rewritten
++      rewrite_class(CHECK_false);
++    } else if (is_shared()) {
++      SystemDictionaryShared::check_verification_constraints(this, CHECK_false);
++    }
++
++    // relocate jsrs and link methods after they are all rewritten
++    link_methods(CHECK_false);
++
++    // Initialize the vtable and interface table after
++    // methods have been rewritten since rewrite may
++    // fabricate new Method*s.
++    // also does loader constraint checking
+     //
+-
+-    if (!is_linked()) {
+-      if (!is_rewritten()) {
+-        if (is_shared()) {
+-          assert(!verified_at_dump_time(), "must be");
+-        }
+-        {
+-          bool verify_ok = verify_code(THREAD);
+-          if (!verify_ok) {
+-            return false;
+-          }
+-        }
+-
+-        // Just in case a side-effect of verify linked this class already
+-        // (which can sometimes happen since the verifier loads classes
+-        // using custom class loaders, which are free to initialize things)
+-        if (is_linked()) {
+-          return true;
+-        }
+-
+-        // also sets rewritten
+-        rewrite_class(CHECK_false);
+-      } else if (is_shared()) {
+-        SystemDictionaryShared::check_verification_constraints(this, CHECK_false);
+-      }
+-
+-      // relocate jsrs and link methods after they are all rewritten
+-      link_methods(CHECK_false);
+-
+-      // Initialize the vtable and interface table after
+-      // methods have been rewritten since rewrite may
+-      // fabricate new Method*s.
+-      // also does loader constraint checking
+-      //
+-      // initialize_vtable and initialize_itable need to be rerun
+-      // for a shared class if
+-      // 1) the class is loaded by custom class loader or
+-      // 2) the class is loaded by built-in class loader but failed to add archived loader constraints or
+-      // 3) the class was not verified during dump time
+-      bool need_init_table = true;
+-      if (is_shared() && verified_at_dump_time() &&
+-          SystemDictionaryShared::check_linking_constraints(THREAD, this)) {
+-        need_init_table = false;
+-      }
+-      if (need_init_table) {
+-        vtable().initialize_vtable_and_check_constraints(CHECK_false);
+-        itable().initialize_itable_and_check_constraints(CHECK_false);
+-      }
++    // initialize_vtable and initialize_itable need to be rerun
++    // for a shared class if
++    // 1) the class is loaded by custom class loader or
++    // 2) the class is loaded by built-in class loader but failed to add archived loader constraints or
++    // 3) the class was not verified during dump time
++    bool need_init_table = true;
++    if (is_shared() && verified_at_dump_time() &&
++        SystemDictionaryShared::check_linking_constraints(THREAD, this)) {
++      need_init_table = false;
++    }
++    if (need_init_table) {
++      vtable().initialize_vtable_and_check_constraints(CHECK_false);
++      itable().initialize_itable_and_check_constraints(CHECK_false);
++    }
+ #ifdef ASSERT
+-      vtable().verify(tty, true);
+-      // In case itable verification is ever added.
+-      // itable().verify(tty, true);
++    vtable().verify(tty, true);
++    // In case itable verification is ever added.
++    // itable().verify(tty, true);
+ #endif
+-      if (UseVtableBasedCHA && Universe::is_fully_initialized()) {
+-        DeoptimizationScope deopt_scope;
+-        {
+-          // Now mark all code that assumes the class is not linked.
+-          // Set state under the Compile_lock also.
+-          MutexLocker ml(THREAD, Compile_lock);
+-
+-          set_init_state(linked);
+-          CodeCache::mark_dependents_on(&deopt_scope, this);
+-        }
+-        // Perform the deopt handshake outside Compile_lock.
+-        deopt_scope.deoptimize_marked();
+-      } else {
+-        set_init_state(linked);
+-      }
+-      if (JvmtiExport::should_post_class_prepare()) {
+-        JvmtiExport::post_class_prepare(THREAD, this);
+-      }
+-    }
+   }
+   return true;
+ }
+@@ -3501,7 +3547,7 @@
+ #define BULLET  " - "
+ 
+ static const char* state_names[] = {
+-  "allocated", "loaded", "linked", "being_initialized", "fully_initialized", "initialization_error"
++  "allocated", "loaded", "being_linked", "linked", "being_initialized", "fully_initialized", "initialization_error"
+ };
+ 
+ static void print_vtable(intptr_t* start, int len, outputStream* st) {
+@@ -4059,7 +4105,9 @@
+ #ifdef ASSERT
+   bool good_state = is_shared() ? (_init_state <= state)
+                                                : (_init_state < state);
+-  assert(good_state || state == allocated, "illegal state transition");
++  // link 失败时从 being_linked 退回 loaded，允许后续重试
++  bool link_failed = _init_state == being_linked && state == loaded;
++  assert(good_state || state == allocated || link_failed, "illegal state transition");
+ #endif
+   assert(_init_thread == nullptr, "should be cleared before state change");
+   _init_state = state;
