@@ -66,6 +66,11 @@ git reset --hard && git clean -df src/ > /dev/null
 # 8335409（B2）修的是 8329665 引入的资源区问题，与本次改动无依赖，故未纳入。
 patch -p1 --fuzz=6 --no-backup-if-mismatch < ../patches/upstream/B1-8333542.patch
 
+# F 组：在 B 的基础上给 CHT 的链表遍历加兜底 —— 节点必然 4 字节对齐，沿 _next
+# 走出来的野指针通常是非对齐的，遍历前用一次按位与挡住，避免在 length 上踩空。
+# 只挡已知形态，不修根因。
+patch -p1 --fuzz=6 --no-backup-if-mismatch < ../patches/upstream/F-guard-align.patch
+
 patch -p1 --fuzz=6 --no-backup-if-mismatch < ../patches/jdk21u_android.diff
 # 21.0.2 起 UnixNativeDispatcher.c 引入 statx，bionic 上要跳过 libc 类型定义并补 getgr*_r
 patch -p1 --fuzz=6 --no-backup-if-mismatch < ../patches/jdk21u_android_21.0.12.diff
