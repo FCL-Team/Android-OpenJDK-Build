@@ -1,0 +1,87 @@
+diff --git a/src/hotspot/share/utilities/concurrentHashTable.hpp b/src/hotspot/share/utilities/concurrentHashTable.hpp
+index c1cfe5d2e..b9d16d3ce 100644
+--- a/src/hotspot/share/utilities/concurrentHashTable.hpp
++++ b/src/hotspot/share/utilities/concurrentHashTable.hpp
+@@ -83,6 +83,12 @@ class ConcurrentHashTable : public CHeapObj<F> {
+     void set_saved_hash(size_t hash)  { _saved_hash = hash; }
+ #endif
+ 
++    // 节点必然 4 字节对齐（见构造函数的 assert）。链表一旦被写坏，沿 _next
++    // 走出来的指针通常是非对齐的，用它挡住解引用，避免在遍历里踩野指针。
++    static bool is_valid(const Node* node) {
++      return node == nullptr || (((uintptr_t)node) & 0x3) == 0;
++    }
++
+     VALUE* value()                    { return &_value; }
+ 
+     // Creates a node.
+diff --git a/src/hotspot/share/utilities/concurrentHashTable.inline.hpp b/src/hotspot/share/utilities/concurrentHashTable.inline.hpp
+index 1f22d9a8a..1c9304ad6 100644
+--- a/src/hotspot/share/utilities/concurrentHashTable.inline.hpp
++++ b/src/hotspot/share/utilities/concurrentHashTable.inline.hpp
+@@ -456,6 +456,10 @@ inline bool ConcurrentHashTable<CONFIG, F>::
+   Node* const volatile * rem_n_prev = bucket->first_ptr();
+   Node* rem_n = bucket->first();
+   while (rem_n != nullptr) {
++    if (!Node::is_valid(rem_n)) {
++      // 链表已损坏，找不到就不再删
++      return false;
++    }
+     if (lookup_f.equals(rem_n->value())) {
+       bucket->release_assign_node_ptr(rem_n_prev, rem_n->next());
+       break;
+@@ -545,6 +549,10 @@ inline void ConcurrentHashTable<CONFIG, F>::
+   Node* const volatile * rem_n_prev = bucket->first_ptr();
+   Node* rem_n = bucket->first();
+   while (rem_n != nullptr) {
++    if (!Node::is_valid(rem_n)) {
++      // 链表已损坏，停止清理这个桶
++      break;
++    }
+     if (lookup_f.is_dead(rem_n->value())) {
+       ndel[dels++] = rem_n;
+       Node* next_node = rem_n->next();
+@@ -623,6 +631,10 @@ ConcurrentHashTable<CONFIG, F>::
+   size_t loop_count = 0;
+   Node* node = bucket->first();
+   while (node != nullptr) {
++    if (!Node::is_valid(node)) {
++      // 链表已损坏，按未命中处理
++      return nullptr;
++    }
+     ++loop_count;
+     if (lookup_f.equals(node->value())) {
+       break;
+@@ -654,6 +666,10 @@ inline bool ConcurrentHashTable<CONFIG, F>::
+   Node* const volatile * even = new_table->get_bucket(even_index)->first_ptr();
+   Node* const volatile * odd = new_table->get_bucket(odd_index)->first_ptr();
+   while (aux != nullptr) {
++    if (!Node::is_valid(aux)) {
++      // 链表已损坏，这个桶保持原样不再拆
++      return true;
++    }
+     bool dead_hash = false;
+     size_t aux_hash = CONFIG::get_hash(*aux->value(), &dead_hash);
+     Node* aux_next = aux->next();
+@@ -956,6 +972,10 @@ inline bool ConcurrentHashTable<CONFIG, F>::
+ {
+   Node* current_node = bucket->first();
+   while (current_node != nullptr) {
++    if (!Node::is_valid(current_node)) {
++      // 链表已损坏，停止访问
++      return false;
++    }
+     Prefetch::read(current_node->next(), 0);
+     if (!visitor_f(current_node->value())) {
+       return false;
+@@ -992,6 +1012,10 @@ inline size_t ConcurrentHashTable<CONFIG, F>::
+   Node* const volatile * rem_n_prev = bucket->first_ptr();
+   Node* rem_n = bucket->first();
+   while (rem_n != nullptr) {
++    if (!Node::is_valid(rem_n)) {
++      // 链表已损坏，停止清理这个桶
++      break;
++    }
+     if (eval_f(rem_n->value())) {
+       if (dels < num_del) {
+         ndel[dels] = rem_n;
