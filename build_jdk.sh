@@ -58,9 +58,10 @@ cd openjdk
 # against, and git apply rejects whole files over minor context offsets
 # while patch --fuzz absorbs them.
 git reset --hard && git clean -df src/ > /dev/null
-# 兜底：CHT 链表遍历前校验节点 4 字节对齐，挡住已被写坏的 _next。
-# 只挡非对齐野指针，不修根因，不能进主线发布。
-patch -p1 --fuzz=6 --no-backup-if-mismatch < ../patches/F-guard-align.patch
+# 诊断：CHT 链表遍历前按崩溃现场反推出来的形态拦截坏指针 ——
+# 坏指针落在某个 4GB 对齐基址的 [base - 8, base] 区间内。
+# 只用于 A/B 对照，不修根因，不能进主线发布。
+patch -p1 --fuzz=6 --no-backup-if-mismatch < ../patches/cht-4g-diag.patch
 patch -p1 --fuzz=6 --no-backup-if-mismatch < ../patches/jdk21u_android.diff
 # 21.0.12-specific: bionic getgr*_r shims and the utimensat declaration
 git apply --whitespace=fix ../patches/jdk21u_android_21.0.12.diff

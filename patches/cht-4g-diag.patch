@@ -1,15 +1,20 @@
 diff --git a/src/hotspot/share/utilities/concurrentHashTable.hpp b/src/hotspot/share/utilities/concurrentHashTable.hpp
-index c1cfe5d2e..b9d16d3ce 100644
+index c1cfe5d2e..8b1eb355b 100644
 --- a/src/hotspot/share/utilities/concurrentHashTable.hpp
 +++ b/src/hotspot/share/utilities/concurrentHashTable.hpp
-@@ -83,6 +83,12 @@ class ConcurrentHashTable : public CHeapObj<F> {
+@@ -83,6 +83,17 @@ class ConcurrentHashTable : public CHeapObj<F> {
      void set_saved_hash(size_t hash)  { _saved_hash = hash; }
  #endif
  
-+    // 节点必然 4 字节对齐（见构造函数的 assert）。链表一旦被写坏，沿 _next
-+    // 走出来的指针通常是非对齐的，用它挡住解引用，避免在遍历里踩野指针。
++    // 崩溃现场反推出来的形态：被写坏的指针都落在某个 4GB 对齐基址的
++    // [base - 8, base] 区间内，等价于 (node + 8) 的低 32 位 <= 8。
++    // 正常节点的地址几乎不可能落在这一段。只用于诊断对照，不修根因。
 +    static bool is_valid(const Node* node) {
-+      return node == nullptr || (((uintptr_t)node) & 0x3) == 0;
++      const uintptr_t p = (uintptr_t)node;
++      if (p == 0 || (p >> 32) == 0) {
++        return true;
++      }
++      return (((p + 8) & 0xFFFFFFFFu) > 8);
 +    }
 +
      VALUE* value()                    { return &_value; }
