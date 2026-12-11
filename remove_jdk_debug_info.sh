@@ -35,5 +35,8 @@ $targetpath/buildjdk/jdk/bin/jlink \
 cp freetype-$BUILD_FREETYPE_VERSION/build_android-$TARGET_SHORT/lib/libfreetype.so jreout/lib/
 
 find jdkout -name "*.debuginfo" -exec mv {}   dizout/ \;
+# external 模式下 native 调试符号生成在 build/<target>/support 下，不在 images 里，
+# 这里单独收集 libjvm 的，用于把 hs_err 里的偏移还原成源码行号。
+find "$targetpath" \( -name "libjvm.debuginfo" -o -name "jvm.debuginfo" \) -exec cp {} dizout/ \; || true
 
 find jdkout -name "*.dSYM"  | xargs -- rm -rf

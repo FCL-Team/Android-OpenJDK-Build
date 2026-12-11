@@ -27,6 +27,16 @@ jobs:
         name: 'jre21-${{matrix.arch}}'
         path: jre21*.tar.xz
 
+    # 原生调试符号：remove_jdk_debug_info.sh 会把 .debuginfo 移到 dizout/，
+    # 只上传 aarch64 的，用于把 hs_err 里的偏移还原成源码行号。
+    - name: Upload native debug symbols
+      if: matrix.arch == 'aarch64'
+      uses: actions/upload-artifact@v4
+      with:
+        name: 'debuginfo-${{matrix.arch}}'
+        path: dizout/*.debuginfo
+        if-no-files-found: warn
+
   fcl:
     needs: build_android
     runs-on: ubuntu-latest
